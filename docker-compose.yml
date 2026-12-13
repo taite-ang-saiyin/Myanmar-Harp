@@ -1,25 +1,25 @@
-version: '3.9'
-
 services:
   backend:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     container_name: harp-predict-backend
     ports:
-      - '8000:8000'
+      - '127.0.0.1:8000:8000'
     volumes:
-      - ./backend:/app:cached
-      - ./backend/uploads:/app/uploads
-      - ./backend/predict_postprocessed:/app/predict_postprocessed
-      - ./backend/cache:/app/cache
+      - ./backend/uploads:/app/backend/uploads
+      - ./backend/predict_postprocessed:/app/backend/predict_postprocessed
+      - ./backend/cache:/app/backend/cache
+      - ./backend/debug_reports:/app/backend/debug_reports
+      - ./backend/touch_events:/app/backend/touch_events
       - ./harp_pose_v11m_prepped:/app/harp_pose_v11m_prepped:ro
-      - ./saung_strike_video_farneback_rules:/app/saung_strike_video_farneback_rules:ro
       - ./configs:/app/configs:ro
-      - ./src:/app/src:cached
     environment:
-      - PYTHONUNBUFFERED=1
-    command: uvicorn app:app --host 0.0.0.0 --port 8000
+      PYTHONUNBUFFERED: "1"
+      YOLO_DEVICE: cpu
+      SPARK_YOLO_URL: ${SPARK_YOLO_URL:-}
+      SPARK_YOLO_TOKEN: ${SPARK_YOLO_TOKEN:-}
+      YOLO_BATCH_SIZE: ${YOLO_BATCH_SIZE:-4}
 
   frontend:
     build:
@@ -27,13 +27,9 @@ services:
       dockerfile: Dockerfile
     container_name: harp-predict-frontend
     ports:
-      - '5173:5173'
+      - '127.0.0.1:5173:5173'
     environment:
-      - VITE_API_BASE_URL=http://localhost:8000
-    volumes:
-      - ./myanma-saung-main:/app:cached
-      - /app/node_modules
-    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5173"]
+      VITE_API_BASE_URL: http://127.0.0.1:8000
     depends_on:
       - backend
 

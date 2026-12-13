@@ -49,6 +49,8 @@ interface PredictionResponse {
     audio_enabled?: boolean;
     fusion_mode?: string;
     audio_decision_mode?: string;
+    audio_attack_timeline?: boolean;
+    tuning_calibrated?: boolean;
     right_audio_decision_events_count?: number;
     right_audio_strike_events_count?: number;
     right_av_decision_events_count?: number;
@@ -233,6 +235,8 @@ interface PredictionDebugSummary {
   audioExtractionError: string | null;
   fusionMode: string | null;
   audioDecisionMode: string | null;
+  audioAttackTimeline: boolean;
+  tuningCalibrated: boolean;
   analysisDebugReportUrl: string | null;
   analysisDebugSnapshotCount: number;
   analysisDebugFlagCounts: Record<string, number>;
@@ -245,8 +249,6 @@ const EVENT_ACTIVE_WINDOW_SEC = 0.2;
 const DISPLAY_FINGER_TYPES = new Set(['thumb', 'index']);
 const MAX_AUDIO_F0_HZ = 1000;
 const ACCURATE_MODE_MAX_STRIKE_EVENTS = 500;
-const ACCURATE_MODE_STRIKE_MIN_EVENT_GAP_FRAMES = 6;
-const ACCURATE_MODE_AUDIO_DECISION_MODE = 'onset_pitch_match';
 const ACTIVE_PREDICTION_JOB_STORAGE_KEY = 'myanmar-harp-active-prediction-job';
 
 const analyzerSteps = [
@@ -443,6 +445,8 @@ const Index = () => {
           : payload.run_profile && typeof payload.run_profile === 'object' && typeof payload.run_profile.audio_decision_mode === 'string'
             ? payload.run_profile.audio_decision_mode
             : null,
+      audioAttackTimeline: payload.av_inference?.audio_attack_timeline === true,
+      tuningCalibrated: payload.av_inference?.tuning_calibrated === true,
       analysisDebugReportUrl:
         typeof payload.analysis_debug_report_url === 'string' && payload.analysis_debug_report_url.length > 0
           ? payload.analysis_debug_report_url
@@ -571,8 +575,6 @@ const Index = () => {
       query.set('enable_debug_report', 'true');
       query.set('include_strike_debug', 'true');
       query.set('max_strike_events', String(ACCURATE_MODE_MAX_STRIKE_EVENTS));
-      query.set('strike_min_event_gap_frames', String(ACCURATE_MODE_STRIKE_MIN_EVENT_GAP_FRAMES));
-      query.set('audio_decision_mode', ACCURATE_MODE_AUDIO_DECISION_MODE);
       const predictUrl = `${API_BASE_URL}/api/jobs/predict-video${query.toString() ? `?${query.toString()}` : ''}`;
 
       const response = await fetch(predictUrl, {
@@ -609,9 +611,17 @@ const Index = () => {
   const sortedAvStrikeEvents = [...avStrikeEvents].sort(
     (a, b) => (Number(a.timestamp_sec) || 0) - (Number(b.timestamp_sec) || 0),
   );
+  const visualReleaseCount = sortedAvStrikeEvents.filter(
+    (event) => event.strategy === 'audio_onset_visual_release',
+  ).length;
+  const useAudioAttackTimeline = predictionDebugSummary?.audioAttackTimeline === true;
+  const unknownAttacks = audioDecisionEvents.filter(
+    (event) => event.audio?.status === 'string_unknown' && typeof event.audio.onset_time_sec === 'number',
+  );
+  const usingAvStrikeTimeline = useAudioAttackTimeline || sortedAvStrikeEvents.length > 0;
   const timelineEvents: TimelineEventPayload[] =
-    sortedAvStrikeEvents.length > 0
-      ? sortedAvStrikeEvents.map((event) => ({
+    usingAvStrikeTimeline
+      ? [...sortedAvStrikeEvents.map((event): TimelineEventPayload => ({
           source: 'av',
           event_time: Number(event.timestamp_sec) || 0,
           finger_type: String(event.finger_type ?? '-'),
@@ -634,7 +644,19 @@ const Index = () => {
               : null,
           strategy:
             typeof event.strategy === 'string' && event.strategy.trim().length > 0 ? event.strategy : null,
-        }))
+        })), ...unknownAttacks.map((event): TimelineEventPayload => ({
+          source: 'av',
+          event_time: event.audio!.onset_time_sec!,
+          finger_type: String(event.touch?.finger_type || '-'),
+          touched_id: event.touch?.touched_string_id ?? null,
+          struck_id: null,
+          label: 'string_unknown',
+          peak: null,
+          candidate_score: null,
+          confidence: null,
+          confidence_label: null,
+          strategy: null,
+        }))].sort((a, b) => a.event_time - b.event_time)
       : vibrationEvents.map((event) => ({
           source: 'vibration',
           event_time: Number(event.event_time) || 0,
@@ -657,7 +679,6 @@ const Index = () => {
           confidence_label: null,
           strategy: null,
         }));
-  const usingAvStrikeTimeline = sortedAvStrikeEvents.length > 0;
   const timelineDuration =
     videoDurationSec > 0
       ? videoDurationSec
@@ -680,13 +701,13 @@ const Index = () => {
       : null;
 
   const sortedAudioDecisionEvents = [...audioDecisionEvents].sort((a, b) => {
-    const ta = Number(a.touch?.timestamp_sec ?? a.audio?.touch_time_sec ?? 0) || 0;
-    const tb = Number(b.touch?.timestamp_sec ?? b.audio?.touch_time_sec ?? 0) || 0;
+    const ta = Number(a.audio?.onset_time_sec ?? a.touch?.timestamp_sec ?? a.audio?.touch_time_sec ?? 0) || 0;
+    const tb = Number(b.audio?.onset_time_sec ?? b.touch?.timestamp_sec ?? b.audio?.touch_time_sec ?? 0) || 0;
     return ta - tb;
   });
 
   const visibleAudioDecisionEvents = sortedAudioDecisionEvents.filter((event) =>
-    DISPLAY_FINGER_TYPES.has(String(event.touch?.finger_type ?? '').toLowerCase()),
+    useAudioAttackTimeline || DISPLAY_FINGER_TYPES.has(String(event.touch?.finger_type ?? '').toLowerCase()),
   );
 
   const audioStatusCounts = visibleAudioDecisionEvents.reduce<Record<string, number>>((acc, event) => {
@@ -790,7 +811,7 @@ const Index = () => {
               typeof event.distance_px === 'number' && Number.isFinite(event.distance_px) ? event.distance_px : null,
           }))
       : visibleAudioDecisionEvents.length > 0
-      ? visibleAudioDecisionEvents.map((event) => ({
+      ? visibleAudioDecisionEvents.filter((event) => event.touch?.timestamp_sec != null).map((event) => ({
           eventId: event.event_id ?? '',
           timestampSec: Number(event.touch?.timestamp_sec ?? event.audio?.touch_time_sec ?? 0) || 0,
           frameIndex:
@@ -1054,17 +1075,19 @@ const Index = () => {
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                       <span className="font-semibold text-cyan-200">{formatSeconds(Number(activeEvent.event_time) || 0)}</span>
                       <span>
-                        Vibrated: <span className="font-semibold text-emerald-300">s{activeEvent.struck_id ?? activeEvent.touched_id ?? '?'}</span>
+                        String: <span className="font-semibold text-emerald-300">{activeEvent.struck_id == null ? 'Unknown' : `s${activeEvent.struck_id}`}</span>
                       </span>
                       <span>
-                        Label: <span className="font-semibold">{String(activeEvent.label ?? 'unknown')}</span>
+                        Label: <span className="font-semibold">{activeEvent.label === 'string_unknown' ? 'String unknown' : activeEvent.label}</span>
                       </span>
                       <span>
                         Finger: <span className="font-semibold">{String(activeEvent.finger_type ?? '-')}</span>
                       </span>
                     </div>
                     <div className="mt-1 text-[11px] text-white/80">
-                      {activeEvent.source === 'av'
+                      {activeEvent.label === 'string_unknown'
+                        ? 'No reliable string assignment'
+                        : activeEvent.source === 'av'
                         ? `touched s${activeEvent.touched_id ?? '?'} | conf ${Number(activeEvent.confidence ?? 0).toFixed(2)}${activeEvent.confidence_label ? ` (${activeEvent.confidence_label})` : ''}${activeEvent.strategy ? ` | ${activeEvent.strategy}` : ''}`
                         : `touched s${activeEvent.touched_id ?? '?'} | peak z ${Number(activeEvent.peak ?? 0).toFixed(2)} | score ${Number(activeEvent.candidate_score ?? 0).toFixed(2)}`}
                     </div>
@@ -1076,12 +1099,20 @@ const Index = () => {
                 <div className="mt-4 rounded-xl border border-border/40 bg-background/20 p-4">
                   <div className="mb-2 flex items-center justify-between gap-3">
                     <p className="text-xs font-medium text-foreground/90">
-                      {usingAvStrikeTimeline ? 'AV Strike Timeline' : 'Vibration Timeline'} ({timelineEvents.length} event{timelineEvents.length === 1 ? '' : 's'})
+                      {useAudioAttackTimeline
+                        ? `Audio attack timeline (${sortedAvStrikeEvents.length} assigned, ${unknownAttacks.length} string unknown)`
+                        : `${usingAvStrikeTimeline ? 'AV Strike Timeline' : 'Vibration Timeline'} (${timelineEvents.length} event${timelineEvents.length === 1 ? '' : 's'})`}
                     </p>
                     <p className="text-[11px] text-muted-foreground">
                       Click a marker to jump to that event
                     </p>
                   </div>
+
+                  {visualReleaseCount > 0 && (
+                    <p className="mb-2 text-xs text-muted-foreground">
+                      {visualReleaseCount} assigned using visible finger releases
+                    </p>
+                  )}
 
                   <div className="relative h-10 rounded-lg bg-black/20">
                     <div className="absolute inset-x-2 top-1/2 h-px -translate-y-1/2 bg-white/20" />
@@ -1102,7 +1133,7 @@ const Index = () => {
                           key={`${t}-${event.struck_id ?? event.touched_id ?? index}-${index}`}
                           type="button"
                           aria-label={`Jump to event at ${formatSeconds(t)}`}
-                          title={`${formatSeconds(t)} | vibrated s${event.struck_id ?? event.touched_id ?? '?'} | ${label || 'unknown'}`}
+                          title={`${formatSeconds(t)} | ${label === 'string_unknown' ? 'String unknown' : `string s${event.struck_id ?? '?'}`}`}
                           className={`absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border transition-all ${
                             isStrike
                               ? 'border-emerald-300 bg-emerald-400/80'
@@ -1150,11 +1181,11 @@ const Index = () => {
                             <span className={`h-2 w-2 rounded-full ${isStrike ? 'bg-emerald-400' : 'bg-amber-400'}`} />
                             <span className="font-medium">{formatSeconds(Number(event.event_time) || 0)}</span>
                             <span className="text-muted-foreground">
-                              vibrated s{event.struck_id ?? event.touched_id ?? '?'} (touched s{event.touched_id ?? '?'})
+                              {event.struck_id == null ? 'String unknown' : `String s${event.struck_id}`}
                             </span>
                           </span>
                           <span className="text-muted-foreground">
-                            {event.source === 'av'
+                            {label === 'string_unknown' ? 'Unassigned attack' : event.source === 'av'
                               ? `${label || 'unknown'} | conf ${Number(event.confidence ?? 0).toFixed(2)}${event.confidence_label ? ` (${event.confidence_label})` : ''}`
                               : `${label || 'unknown'} | z ${Number(event.peak ?? 0).toFixed(1)}`}
                           </span>
@@ -1163,6 +1194,15 @@ const Index = () => {
                     })}
                   </div>
                 </div>
+              )}
+
+              {useAudioAttackTimeline && !predictionDebugSummary?.tuningCalibrated && (
+                <p className="mt-3 text-xs text-muted-foreground">
+                  Pitch labels are provisional until a measured tuning table is loaded for this harp.
+                </p>
+              )}
+              {useAudioAttackTimeline && timelineEvents.length === 0 && (
+                <p className="mt-3 text-xs text-muted-foreground">No note attacks were detected in the audio.</p>
               )}
 
               {predictionDebugSummary && (
@@ -1506,7 +1546,7 @@ const Index = () => {
 
                   <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
                     {visibleAudioDecisionEvents.slice(0, 160).map((event, index) => {
-                      const touchTime = Number(event.touch?.timestamp_sec ?? event.audio?.touch_time_sec ?? 0) || 0;
+                      const touchTime = Number((useAudioAttackTimeline ? event.audio?.onset_time_sec : null) ?? event.touch?.timestamp_sec ?? event.audio?.touch_time_sec ?? 0) || 0;
                       const status = String(event.audio?.status ?? 'unknown').toLowerCase();
                       const isStrike = status === 'strike';
                       const isNearTime = Math.abs(touchTime - currentVideoTime) <= EVENT_ACTIVE_WINDOW_SEC;

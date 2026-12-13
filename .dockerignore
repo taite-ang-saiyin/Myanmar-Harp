@@ -1,0 +1,17 @@
+*
+!backend/
+!backend/*.py
+!backend/requirements.txt
+!backend/Dockerfile*
+!configs/
+!configs/*.yaml
+!configs/*.json
+!src/
+!src/**/
+!src/**/*.py
+!saung_strike_video_farneback_rules/
+!saung_strike_video_farneback_rules/src/
+!saung_strike_video_farneback_rules/src/*.py
+!saung_strike_video_farneback_rules/configs/
+!saung_strike_video_farneback_rules/configs/*.yaml
+!saung_strike_video_farneback_rules/strings.json

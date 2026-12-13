@@ -12,6 +12,11 @@ import argparse
 import shutil
 import subprocess
 
+if __package__:
+    from .remote_yolo import RemoteYolo, remote_yolo_enabled
+else:
+    from remote_yolo import RemoteYolo, remote_yolo_enabled
+
 try:
     import mediapipe as mp
 except ImportError:
@@ -1102,10 +1107,16 @@ def _write_strings_by_frame_line(
     *,
     frame_index: int,
     frame_strings: list[tuple[int, tuple[float, float], tuple[float, float]]],
+    fingertip_points: list[dict],
 ) -> None:
     payload = {
         "frame_index": int(frame_index),
         "strings": _serialize_frame_strings(frame_strings),
+        "right_fingertips": {
+            point["tip_name"].removesuffix("_tip"): [point["x"], point["y"]]
+            for point in fingertip_points
+            if point.get("hand_label") == "right" and point.get("tip_name") in RIGHT_HAND_TOUCH_TIPS
+        },
     }
     file_handle.write(json.dumps(payload, separators=(",", ":")) + "\n")
 
@@ -1636,7 +1647,8 @@ def run_video_predict(
     hand_pipeline_enabled: bool | None = None,
 ):
     started_total = time.perf_counter()
-    if not model_path.exists():
+    use_spark = remote_yolo_enabled()
+    if not use_spark and not model_path.exists():
         print(f"[SKIP] {tag}: missing {model_path}")
         raise FileNotFoundError(f"Missing model: {model_path}")
 
@@ -1676,7 +1688,11 @@ def run_video_predict(
         else right_hand_min_tracking_confidence
     )
 
-    model, yolo_runtime = _load_yolo_model(model_path)
+    if use_spark:
+        model = RemoteYolo(batch_size=_env_int("YOLO_BATCH_SIZE", 4, min_value=1))
+        yolo_runtime = model.runtime
+    else:
+        model, yolo_runtime = _load_yolo_model(model_path)
     yolo_kwargs = _yolo_predict_kwargs(yolo_runtime)
     _log_yolo_runtime(yolo_runtime)
 
@@ -2000,6 +2016,7 @@ def run_video_predict(
                     strings_by_frame_file,
                     frame_index=next_output_idx,
                     frame_strings=frame_strings,
+                    fingertip_points=fingertip_points,
                 )
 
             frame_count += 1
@@ -2015,7 +2032,7 @@ def run_video_predict(
         batch_size = int(yolo_runtime.get("batch_size", 1) or 1)
         batching_enabled = batch_size > 1 and string_infer_every_n == 1
         if batching_enabled:
-            print(f"[INFO] CUDA frame batching enabled: batch_size={batch_size}.")
+            print(f"[INFO] YOLO frame batching enabled: batch_size={batch_size}.")
 
         while True:
             if not batching_enabled:
@@ -2041,6 +2058,8 @@ def run_video_predict(
                         f"YOLO batch returned {len(batch_results)} results for {len(frames)} frames"
                     )
             except Exception as exc:  # noqa: BLE001
+                if use_spark:
+                    raise
                 print(
                     "[WARN] CUDA frame batching failed; falling back to single-frame inference: "
                     f"{exc}"
@@ -2148,6 +2167,7 @@ def run_video_predict(
                 if hand_worker_error is not None:
                     raise RuntimeError(f"Hand tracking worker failed: {hand_worker_error}") from hand_worker_error
             else:
+                fingertip_points = []
                 if hands_detector_sync is not None:
                     hands_detected, landmarks_drawn, fingertips_drawn, fingertip_points = detect_and_draw_hand_landmarks(
                         source_frame=frame,
@@ -2180,6 +2200,7 @@ def run_video_predict(
                         strings_by_frame_file,
                         frame_index=frame_count,
                         frame_strings=frame_strings,
+                        fingertip_points=fingertip_points,
                     )
                 frame_count += 1
 

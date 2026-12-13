@@ -1,6 +1,7 @@
 {
   "meta": {
-    "description": "Default 16-string tuning table placeholder. Replace with instrument/session-specific tuning for best accuracy."
+    "description": "Default 16-string tuning table placeholder. Replace with instrument/session-specific tuning for best accuracy.",
+    "calibrated": false
   },
   "strings": [
     { "string_id": 1, "note_name": "A2", "frequency_hz": 110.00 },

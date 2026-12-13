@@ -1,19 +1,4 @@
-import { useEffect, useState } from 'react';
-import { Music, Music2, Music3, Music4 } from 'lucide-react';
-
-interface DetectedString {
-  id: number;
-  name: string;
-  frequency: string;
-  confidence: number;
-}
-
-interface GeneratedNote {
-  note: string;
-  octave: number;
-  duration: string;
-  timestamp: string;
-}
+import { Music } from 'lucide-react';
 
 interface MusicalNotesDisplayProps {
   isVisible: boolean;
@@ -54,31 +39,7 @@ interface AlternatingPairCell {
   offBeat: AlternatingSlotEntryPayload | null;
 }
 
-const mockStrings: DetectedString[] = [
-  { id: 1, name: 'String 1 (Tha)', frequency: '261.6 Hz', confidence: 98 },
-  { id: 2, name: 'String 2 (Kya)', frequency: '293.7 Hz', confidence: 95 },
-  { id: 3, name: 'String 3 (Gyi)', frequency: '329.6 Hz', confidence: 97 },
-  { id: 4, name: 'String 4 (Gha)', frequency: '349.2 Hz', confidence: 92 },
-  { id: 5, name: 'String 5 (Nge)', frequency: '392.0 Hz', confidence: 96 },
-];
-
-const mockNotes: GeneratedNote[] = [
-  { note: 'C', octave: 4, duration: '♩', timestamp: '0:00' },
-  { note: 'E', octave: 4, duration: '♪', timestamp: '0:02' },
-  { note: 'G', octave: 4, duration: '♩', timestamp: '0:04' },
-  { note: 'A', octave: 4, duration: '♫', timestamp: '0:06' },
-  { note: 'G', octave: 4, duration: '♩', timestamp: '0:08' },
-  { note: 'E', octave: 4, duration: '♪', timestamp: '0:10' },
-  { note: 'C', octave: 5, duration: '𝅗𝅥', timestamp: '0:12' },
-];
-
-const NoteIcon = ({ index }: { index: number }) => {
-  const icons = [Music, Music2, Music3, Music4];
-  const Icon = icons[index % icons.length];
-  return <Icon className="w-4 h-4" />;
-};
-
-const getQuadrantStrings = (slot: AlternatingSlotEntryPayload | null, fallbackPrimaryQuadrant: 'primary' | 'secondary') => {
+const getQuadrantStrings = (slot: AlternatingSlotEntryPayload | null) => {
   const strings = Array.isArray(slot?.strings)
     ? slot!.strings.filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
     : [];
@@ -89,7 +50,6 @@ const getQuadrantStrings = (slot: AlternatingSlotEntryPayload | null, fallbackPr
     secondary,
     showPrimaryDot: Boolean(slot?.left_hand_involved),
     showSecondaryDot: Boolean(slot?.left_hand_involved && secondary !== null),
-    fallbackPrimaryQuadrant,
   };
 };
 
@@ -147,97 +107,11 @@ const StringMark = ({ value, dotted }: { value: number | null; dotted: boolean }
 };
 
 const MusicalNotesDisplay = ({ isVisible, alternatingSlots }: MusicalNotesDisplayProps) => {
-  const [visibleStrings, setVisibleStrings] = useState<number[]>([]);
-  const [visibleNotes, setVisibleNotes] = useState<number[]>([]);
   const notePairs = buildAlternatingPairs(alternatingSlots);
-  const hasAlternatingGrid = notePairs.length > 0;
-
-  useEffect(() => {
-    if (!isVisible) {
-      setVisibleStrings([]);
-      setVisibleNotes([]);
-      return;
-    }
-
-    // Stagger string appearances
-    mockStrings.forEach((_, i) => {
-      setTimeout(() => {
-        setVisibleStrings(prev => [...prev, i]);
-      }, i * 150);
-    });
-
-    // Then stagger note appearances
-    setTimeout(() => {
-      mockNotes.forEach((_, i) => {
-        setTimeout(() => {
-          setVisibleNotes(prev => [...prev, i]);
-        }, i * 100);
-      });
-    }, mockStrings.length * 150 + 300);
-  }, [isVisible]);
-
   if (!isVisible) return null;
 
   return (
-    <div className={`w-full max-w-6xl mx-auto grid gap-6 animate-fade-in ${hasAlternatingGrid ? 'grid-cols-1' : 'md:grid-cols-2'}`}>
-      {!hasAlternatingGrid ? (
-        /* Detected Strings */
-        <div className="glass-strong rounded-2xl p-4 sm:p-5">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="w-10 h-10 rounded-xl bg-primary/20 flex items-center justify-center">
-              <Music2 className="w-5 h-5 text-primary" />
-            </div>
-            <div>
-              <h3 className="font-heading text-lg font-bold">Detected Strings</h3>
-              <p className="text-xs text-muted-foreground">Identified vibrating strings</p>
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            {mockStrings.map((string, i) => (
-              <div
-                key={string.id}
-                className={`glass p-3 rounded-xl transition-all duration-500 ${
-                  visibleStrings.includes(i)
-                    ? 'opacity-100 translate-x-0'
-                    : 'opacity-0 -translate-x-4'
-                }`}
-                style={{ transitionDelay: `${i * 50}ms` }}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div 
-                      className="w-1 h-8 rounded-full"
-                      style={{
-                        background: 'var(--gradient-primary)',
-                        boxShadow: 'var(--shadow-glow-sm)',
-                      }}
-                    />
-                    <div>
-                      <p className="text-sm font-medium">{string.name}</p>
-                      <p className="text-xs text-muted-foreground">{string.frequency}</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="h-1.5 w-16 bg-muted rounded-full overflow-hidden">
-                      <div
-                        className="h-full rounded-full transition-all duration-1000 ease-out"
-                        style={{
-                          width: `${string.confidence}%`,
-                          background: 'var(--gradient-primary)',
-                          transitionDelay: `${i * 100 + 300}ms`,
-                        }}
-                      />
-                    </div>
-                    <span className="text-xs text-primary font-medium">{string.confidence}%</span>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
+    <div className="w-full max-w-6xl mx-auto animate-fade-in">
       {/* Generated Notes */}
       <div className="glass-strong relative overflow-hidden rounded-2xl p-4 sm:p-5">
         <div className="mb-6 flex items-center gap-3">
@@ -273,21 +147,17 @@ const MusicalNotesDisplay = ({ isVisible, alternatingSlots }: MusicalNotesDispla
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-6 2xl:grid-cols-8">
               {notePairs.map((pair, i) => {
-                const on = getQuadrantStrings(pair.onBeat, 'primary');
-                const off = getQuadrantStrings(pair.offBeat, 'primary');
+                const on = getQuadrantStrings(pair.onBeat);
+                const off = getQuadrantStrings(pair.offBeat);
                 const onBeatIndex = typeof pair.onBeat?.beat_index === 'number' ? pair.onBeat.beat_index : null;
                 const offBeatIndex = typeof pair.offBeat?.beat_index === 'number' ? pair.offBeat.beat_index : null;
                 const label = onBeatIndex !== null || offBeatIndex !== null
                   ? `${onBeatIndex !== null ? onBeatIndex : '-'} / ${offBeatIndex !== null ? offBeatIndex : '-'}`
                   : `Pair ${i + 1}`;
-                const isVisibleCard = visibleNotes.includes(i) || i >= mockNotes.length;
                 return (
                   <div
                     key={`pair-${i}-${onBeatIndex ?? 'x'}-${offBeatIndex ?? 'y'}`}
-                    className={`relative glass rounded-xl p-3 transition-all duration-500 ${
-                      isVisibleCard ? 'opacity-100 scale-100' : 'opacity-0 scale-90'
-                    }`}
-                    style={{ transitionDelay: `${Math.min(i, 16) * 45}ms` }}
+                    className="relative glass rounded-xl p-3"
                   >
                     <div className="mb-2 flex items-center justify-between text-[11px] text-muted-foreground">
                       <span>Pair {i + 1}</span>
@@ -325,7 +195,7 @@ const MusicalNotesDisplay = ({ isVisible, alternatingSlots }: MusicalNotesDispla
           </>
         ) : (
           <div className="rounded-xl border border-border/40 bg-background/20 p-4 text-sm text-muted-foreground">
-            No alternating on/off slot data returned yet. Run a prediction to generate the note grid.
+            No beat-aligned notes were detected for this video.
           </div>
         )}
       </div>

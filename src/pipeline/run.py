@@ -47,6 +47,7 @@ def _default_related_output_paths(touch_events_json_path: str | Path) -> dict[st
         "right_av_decision_events": out_dir / f"{base_stem}_right_av_decision_events.json",
         "right_av_strike_events": out_dir / f"{base_stem}_right_av_strike_events.json",
         "right_av_alternating_on_off_slots": out_dir / f"{base_stem}_alternating_on_off_slots.json",
+        "strings_by_frame": out_dir / f"{base_stem}_strings_by_frame.jsonl",
         "extracted_audio_wav": out_dir / f"{base_stem}_audio.wav",
     }
 
@@ -284,7 +285,7 @@ def _build_alternating_on_off_slots_summary(
     *,
     strike_payload: dict[str, Any],
     touch_events: list[dict[str, Any]],
-    pipeline_cfg: dict[str, Any],
+    beat_times_sec: list[float],
 ) -> dict[str, Any] | None:
     strike_events_raw = strike_payload.get("events")
     if not isinstance(strike_events_raw, list):
@@ -293,32 +294,50 @@ def _build_alternating_on_off_slots_summary(
     if not strike_events:
         return None
 
-    beat_time_by_idx: dict[int, float] = {}
+    beat_time_by_idx = dict(enumerate(sorted(beat_times_sec)))
     tol_values: list[float] = []
+    right_events_by_slot: dict[int, list[dict[str, Any]]] = {}
+    audio_attack_timeline = bool((strike_payload.get("meta") or {}).get("audio_attack_timeline"))
     for ev in strike_events:
+        finger = str(ev.get("finger_type") or "").strip().lower()
+        if not audio_attack_timeline and finger not in {"thumb", "index"}:
+            continue
         ba = ev.get("beat_alignment") if isinstance(ev.get("beat_alignment"), dict) else {}
+        label = ba.get("label")
+        delta = _float_or_none(ba.get("delta_sec"))
+        if label not in {"on_beat", "off_beat"} or delta is None:
+            continue
         try:
             beat_idx = int(ba.get("nearest_beat_index"))
             beat_time = float(ba.get("nearest_beat_time_sec"))
-        except Exception:
+            struck_sid = int(ev.get("struck_string_id"))
+        except (TypeError, ValueError):
             continue
-        if np.isfinite(beat_time):
-            beat_time_by_idx.setdefault(beat_idx, float(beat_time))
+        if not np.isfinite(beat_time):
+            continue
+        beat_time_by_idx.setdefault(beat_idx, beat_time)
         tol = _float_or_none(ba.get("tolerance_sec"))
         if tol is not None and tol > 0:
-            tol_values.append(float(tol))
-    if not beat_time_by_idx:
+            tol_values.append(tol)
+        slot = 2 * beat_idx
+        if label == "off_beat":
+            slot += 1 if delta > 0 else -1
+        right_events_by_slot.setdefault(slot, []).append(
+            {"string_id": struck_sid, "confidence": _float_or_none(ev.get("confidence")) or 0.0}
+        )
+    if not right_events_by_slot:
         return None
 
     known_idxs = sorted(beat_time_by_idx)
     known_times = [float(beat_time_by_idx[i]) for i in known_idxs]
-    intervals = [known_times[i + 1] - known_times[i] for i in range(len(known_times) - 1) if (known_times[i + 1] - known_times[i]) > 1e-6]
+    intervals = [
+        (right_t - left_t) / (right_idx - left_idx)
+        for left_idx, right_idx, left_t, right_t in zip(known_idxs, known_idxs[1:], known_times, known_times[1:])
+        if right_t > left_t
+    ]
     beat_interval = float(np.median(np.asarray(intervals, dtype=np.float64))) if intervals else 0.35
     median_tol = float(np.median(np.asarray(tol_values, dtype=np.float64))) if tol_values else 0.08
     left_window = max(median_tol, min(0.20, beat_interval * 0.45))
-
-    min_idx = int(min(known_idxs))
-    max_idx = int(max(known_idxs))
 
     def estimate_beat_time(idx: int) -> float:
         if idx in beat_time_by_idx:
@@ -335,27 +354,10 @@ def _build_alternating_on_off_slots_summary(
         anchor_idx = int(known_idxs[0] if pos <= 0 else known_idxs[-1])
         return float(beat_time_by_idx[anchor_idx] + (idx - anchor_idx) * beat_interval)
 
-    # Aggregate right thumb/index fused strikes by beat slot.
-    right_events_by_beat: dict[int, list[dict[str, Any]]] = {}
-    for ev in strike_events:
-        finger = str(ev.get("finger_type") or "").strip().lower()
-        if finger not in {"thumb", "index"}:
-            continue
-        ba = ev.get("beat_alignment") if isinstance(ev.get("beat_alignment"), dict) else {}
-        try:
-            beat_idx = int(ba.get("nearest_beat_index"))
-            struck_sid = int(ev.get("struck_string_id"))
-        except Exception:
-            continue
-        conf = _float_or_none(ev.get("confidence"))
-        row = {
-            "string_id": int(struck_sid),
-            "confidence": float(conf if conf is not None else 0.0),
-            "finger_type": finger,
-            "timestamp_sec": _float_or_none(ev.get("timestamp_sec")),
-            "event_id": ev.get("event_id"),
-        }
-        right_events_by_beat.setdefault(int(beat_idx), []).append(row)
+    def slot_time(slot: int) -> float:
+        beat_idx, off_beat = divmod(slot, 2)
+        start = estimate_beat_time(beat_idx)
+        return (start + estimate_beat_time(beat_idx + 1)) / 2 if off_beat else start
 
     # Infer left hand involvement from touch events near each beat slot time.
     left_touch_times: list[float] = []
@@ -368,10 +370,9 @@ def _build_alternating_on_off_slots_summary(
             left_touch_times.append(float(t))
     left_touch_times.sort()
 
-    grid_pairs = [(int(i), float(estimate_beat_time(int(i)))) for i in range(min_idx, max_idx + 1)]
-    grid_idxs = [i for i, _ in grid_pairs]
-    grid_times = [t for _, t in grid_pairs]
-    left_touch_count_by_beat: dict[int, int] = {}
+    grid_slots = range(min(right_events_by_slot), max(right_events_by_slot) + 1)
+    grid_times = [slot_time(slot) for slot in grid_slots]
+    left_touch_count_by_slot: dict[int, int] = {}
     for t in left_touch_times:
         pos = bisect_left(grid_times, t)
         candidate_pos: list[int] = []
@@ -383,8 +384,8 @@ def _build_alternating_on_off_slots_summary(
             continue
         best_pos = min(candidate_pos, key=lambda j: abs(grid_times[j] - t))
         if abs(grid_times[best_pos] - t) <= left_window:
-            beat_idx = int(grid_idxs[best_pos])
-            left_touch_count_by_beat[beat_idx] = int(left_touch_count_by_beat.get(beat_idx, 0) + 1)
+            slot = grid_slots[best_pos]
+            left_touch_count_by_slot[slot] = left_touch_count_by_slot.get(slot, 0) + 1
 
     def top_strings(items: list[dict[str, Any]], topn: int = 2) -> list[dict[str, Any]]:
         agg: dict[int, dict[str, Any]] = {}
@@ -412,19 +413,15 @@ def _build_alternating_on_off_slots_summary(
         )
         return ranked[: max(1, int(topn))]
 
-    beat_cfg = dict(pipeline_cfg.get("beat_alignment") or {})
-    slot_start = str(beat_cfg.get("alternating_slot_start", "on_beat")).strip().lower()
-    start_as_on = slot_start != "off_beat"
-
     sequence: list[dict[str, Any]] = []
-    for offset, beat_idx in enumerate(range(min_idx, max_idx + 1)):
-        slot_name = "on_beat" if ((offset % 2 == 0) == start_as_on) else "off_beat"
-        beat_time_sec = float(estimate_beat_time(int(beat_idx)))
-        top = top_strings(right_events_by_beat.get(int(beat_idx), []), topn=2)
-        left_count = int(left_touch_count_by_beat.get(int(beat_idx), 0))
+    for slot, time_sec in zip(grid_slots, grid_times):
+        beat_idx, off_beat = divmod(slot, 2)
+        slot_name = "off_beat" if off_beat else "on_beat"
+        top = top_strings(right_events_by_slot.get(slot, []), topn=2)
+        left_count = left_touch_count_by_slot.get(slot, 0)
         slot_payload: dict[str, Any] = {
             "beat_index": int(beat_idx),
-            "beat_time_sec": round(float(beat_time_sec), 3),
+            "beat_time_sec": round(time_sec, 3),
             "strings": [int(row["string_id"]) for row in top],
             "left_hand_involved": bool(left_count > 0),
         }
@@ -441,12 +438,12 @@ def _build_alternating_on_off_slots_summary(
         "source_touch_events_json": strike_meta.get("touch_events_json_path"),
         "format": "alternating_on_off_sequence",
         "notes": [
-            "Alternating on/off slots are generated from beat index order (not per-event beat_label threshold).",
-            "strings are top 1-2 fused AV string candidates from right thumb/index events nearest each beat slot.",
+            "On-beat slots use detected beat times; off-beat slots lie between beats.",
+            "strings are top 1-2 fused AV string candidates grouped by each event's beat alignment.",
             "left_hand_involved is inferred from left-hand touch events near each beat slot time.",
         ],
-        "slot_start": "on_beat" if start_as_on else "off_beat",
-        "slot_time_step_estimate_sec": round(float(beat_interval), 6),
+        "slot_start": next(iter(sequence[0])),
+        "slot_time_step_estimate_sec": round(beat_interval / 2, 6),
         "left_hand_assignment_window_sec": round(float(left_window), 6),
         "sequence_length": int(len(sequence)),
         "sequence": sequence,
@@ -526,6 +523,7 @@ def run_audio_fusion_postprocess(
     right_video_decision_events_json_path: str | Path | None = None,
     annotated_video_path: str | Path | None = None,
     string_geometries: list[dict[str, Any]] | None = None,
+    strings_by_frame_jsonl_path: str | Path | None = None,
     config_path: str | Path | None = None,
     audio_input_path: str | Path | None = None,
     audio_enabled: bool | None = None,
@@ -553,6 +551,8 @@ def run_audio_fusion_postprocess(
 
     fps = _resolve_fps(touch_payload=touch_payload, pipeline_cfg=pipeline_cfg, fps_override=fps_override)
     paths = _default_related_output_paths(touch_events_json_path)
+    if strings_by_frame_jsonl_path is None and paths["strings_by_frame"].is_file():
+        strings_by_frame_jsonl_path = paths["strings_by_frame"]
     if right_video_decision_events_json_path is None and paths["right_video_decision_events"].exists():
         right_video_decision_events_json_path = paths["right_video_decision_events"]
 
@@ -578,11 +578,14 @@ def run_audio_fusion_postprocess(
     tuning_by_string = None
     tuning_info: dict[str, Any] | None = None
     decision_mode = str(audio_cfg.get("decision_mode", "onset_only")).strip().lower()
-    if decision_mode in {"onset_pitch_match", "pitch_match", "pitch", "pitch_tuning"}:
+    if decision_mode in {"audio_first", "onset_pitch_match", "pitch_match", "pitch", "pitch_tuning"}:
         tuning_path = Path(str(audio_cfg.get("tuning_table_path", "configs/saung_tuning.json")))
         try:
             tuning_by_string = load_tuning_table(tuning_path)
-            tuning_info = {"path": str(tuning_path), "loaded": True, "string_count": len(tuning_by_string)}
+            tuning_payload = safe_read_json(tuning_path)
+            tuning_meta = tuning_payload.get("meta") if isinstance(tuning_payload, dict) else None
+            calibrated = isinstance(tuning_meta, dict) and tuning_meta.get("calibrated") is True
+            tuning_info = {"path": str(tuning_path), "loaded": True, "string_count": len(tuning_by_string), "calibrated": calibrated}
         except Exception as exc:  # noqa: BLE001
             tuning_info = {"path": str(tuning_path), "loaded": False, "error": str(exc)}
 
@@ -597,6 +600,8 @@ def run_audio_fusion_postprocess(
         touch_events_json_path=str(touch_events_json_path),
         video_decision_events=video_decision_events,
         tuning_by_string=tuning_by_string,
+        tuning_is_calibrated=bool(tuning_info and tuning_info.get("calibrated")),
+        strings_by_frame_jsonl_path=strings_by_frame_jsonl_path,
     )
     timings["audio_decision_sec"] = round(float(time.perf_counter() - t_audio_decision), 3)
     # Enrich audio meta/debug with extraction/load status.
@@ -642,7 +647,7 @@ def run_audio_fusion_postprocess(
     alternating_slots_payload = _build_alternating_on_off_slots_summary(
         strike_payload=fusion_artifacts.strike_payload,
         touch_events=touch_events,
-        pipeline_cfg=pipeline_cfg,
+        beat_times_sec=beat_info.get("beat_times_sec", []),
     )
     if isinstance(alternating_slots_payload, dict):
         alternating_slots_payload["source_right_av_strike_events_json"] = str(paths["right_av_strike_events"])
@@ -670,6 +675,7 @@ def run_audio_fusion_postprocess(
             fusion_decision_payload=fusion_artifacts.decision_payload,
             fusion_strike_payload=fusion_artifacts.strike_payload,
             string_geometries=overlay_string_geometries,
+            strings_by_frame_jsonl_path=strings_by_frame_jsonl_path,
             source_with_audio=video_path,
             hold_frames=max(8, int(round(fps * 0.20))),
         )
@@ -704,6 +710,9 @@ def run_audio_fusion_postprocess(
         "pipeline_config_path": str(config_path) if config_path is not None else None,
         "audio_enabled": bool(audio_is_enabled),
         "audio_decision_mode": str((pipeline_cfg.get("audio") or {}).get("decision_mode", "onset_only")),
+        "audio_attack_timeline": audio_artifacts.decision_payload["meta"].get("phase") == "audio_attack_timeline",
+        "tuning_calibrated": bool(tuning_info and tuning_info.get("calibrated")),
+        "audio_string_unknown_count": audio_artifacts.decision_payload["counts"]["status_counts"].get("string_unknown", 0),
         "fusion_mode": str((pipeline_cfg.get("fusion") or {}).get("mode", "av_fuse")),
         "audio_error": audio_io.get("error"),
         "audio_source_path": audio_io.get("audio_path"),
@@ -818,6 +827,7 @@ def run_pipeline(
         right_video_decision_events_json_path=result.get("right_decision_events_json_path"),
         annotated_video_path=result.get("out_video_path"),
         string_geometries=result.get("string_geometries"),
+        strings_by_frame_jsonl_path=result.get("strings_by_frame_jsonl_path"),
         config_path=config_path,
         audio_input_path=audio_input_path,
         audio_enabled=audio_enabled,

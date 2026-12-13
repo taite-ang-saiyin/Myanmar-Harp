@@ -1,0 +1,20 @@
+FROM nvcr.io/nvidia/pytorch:25.11-py3
+
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgl1 libglib2.0-0t64 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Preserve the NVIDIA builds of Torch and TorchVision while adding YOLO and its API.
+RUN python -c 'from importlib.metadata import version; print("torch==" + version("torch")); print("torchvision==" + version("torchvision"))' >/tmp/harp-torch.txt \
+    && python -m pip install --no-cache-dir -c /tmp/harp-torch.txt \
+       'ultralytics==8.4.222' 'opencv-python==4.11.0.86' \
+       'fastapi>=0.115,<1' 'uvicorn>=0.30,<1' 'python-multipart>=0.0.18,<1' requests \
+    && python -c 'import cv2, torch, torchvision, ultralytics; assert torch.version.cuda'
+
+COPY backend/remote_yolo.py backend/spark_yolo.py ./backend/
+
+EXPOSE 8010
+
+CMD ["uvicorn", "backend.spark_yolo:app", "--host", "0.0.0.0", "--port", "8010"]

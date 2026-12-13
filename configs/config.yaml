@@ -63,7 +63,12 @@ video_vibration:
 
 audio:
   enabled: true
-  decision_mode: onset_only # keep onset_only until instrument-specific tuning is available; onset_pitch_match needs a real tuning table
+  decision_mode: audio_first
+  attack_video_window_sec: 0.08
+  attack_contact_lookback_sec: 0.18
+  attack_release_window_sec: 0.08
+  attack_hop_length: 128
+  attack_pitch_margin_cents: 15
   sample_rate: 16000
   extract_audio: true
   onset_window_sec: 0.18 # tighter: reduce unrelated sounds after touch
@@ -76,7 +81,7 @@ audio:
   max_f0_hz: 1000
   min_pitch_conf: 0.50
   max_cents_error: 50
-  require_cv_vibration_for_audio_strike: true
+  require_cv_vibration_for_audio_strike: false # without vibration, only an accepted pitch match can recover a strike
   candidate_radius_default: 2
   candidate_radius_close_contact: 1
   contact_dist_px_thr: 8

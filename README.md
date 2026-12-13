@@ -117,16 +117,48 @@ Open:
 http://localhost:8080
 ```
 
-## Docker Option
+## Audio attack timeline and tuning
+
+The analyzer starts with the audio track and checks the nearby video and pitch for each detected attack. Attacks with an assigned string are included in the strike timeline, highlights, and note grid. Attacks without a reliable assignment appear as **String unknown** in the timeline and can still be reviewed at their audio timestamp.
+
+The bundled tuning table is provisional. To use measured tuning, record one clean pluck per string, enter its measured frequency in the same format as `configs/saung_tuning.json`, and set `meta.calibrated` to `true` in your tuning file. Point `audio.tuning_table_path` in `configs/config.yaml` to that file. Calibrated pitch can identify a string when the hand is outside the frame. If the file includes note names, the analyzer also displays them.
+
+## Run YOLO on a DGX Spark with Docker
+
+The Spark runs the harp pose model on its GPU and returns bounding boxes and keypoints. The Windows computer runs the frontend, decodes the input, tracks hands, detects plucks, analyzes audio, and renders the annotated video. The backend sends lossless PNG frames in batches of four by default, then uses the returned results in frame order. Original video and audio files, uploaded jobs, and annotated output are stored locally.
+
+Use a trusted private network. Both machines need the same strong random token. The Spark endpoint uses HTTP, so use a protected network or encrypted tunnel when sending performance footage.
+
+### On the DGX Spark
+
+1. Copy this checkout and the trained harp weights to the Spark. Put the weights at `harp_pose_v11m_prepped/weights/best.pt` or set `SPARK_YOLO_WEIGHTS` to their location.
+2. Copy `.env.yolo.example` to `.env.yolo.local`. Generate a token with `openssl rand -hex 32` and set `SPARK_YOLO_TOKEN` to that value. Set `SPARK_YOLO_BIND_HOST` to the Spark's private IP. If the network is shared, restrict worker access to the Windows computer.
+3. With Docker Compose 2.30 or later and GPU container access enabled, run from the checkout.
+
+```bash
+docker compose --env-file .env.yolo.local -f docker-compose.spark.yml up --build -d --wait
+docker compose --env-file .env.yolo.local -f docker-compose.spark.yml ps
+```
+
+The health check runs after the CUDA model loads. See [NVIDIA’s DGX Spark container instructions](https://build.nvidia.com/spark/multi-modal-inference/instructions) for the base image and GPU prerequisites.
+
+### On the Windows computer
+
+1. Start Docker Desktop in Linux container mode.
+2. Copy `.env.yolo.example` to `.env.yolo.local`. Set `SPARK_YOLO_URL` to the Spark address, such as `http://192.168.1.50:8010`, and enter the same `SPARK_YOLO_TOKEN`.
+3. From the checkout, start the local backend and frontend.
+
+```powershell
+docker compose --env-file .env.yolo.local up --build -d
+```
+
+Open the [local analyzer](http://localhost:5173) and upload a video. A successful job returns `yolo_runtime.provider = "remote"`, `device = "cuda:0"`, the GPU name, and timing for PNG encoding, the remote round trip, and worker inference. Use a fresh upload or check `cache_hit` when measuring new timings. A Spark outage or token mismatch is reported as a processing error.
+
+To use the local CPU for YOLO, leave `SPARK_YOLO_URL` unset and use the weights in the checkout.
 
 ```bash
 docker compose up --build
 ```
-
-The compose setup starts:
-
-- Backend API on `http://localhost:8000`
-- Frontend dev server on `http://localhost:5173`
 
 ## Vercel Deployment
 

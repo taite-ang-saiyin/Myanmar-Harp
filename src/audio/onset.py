@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 from typing import Any
 
 import numpy as np
@@ -23,10 +24,35 @@ class OnsetDetectionResult:
     debug: dict[str, Any]
 
 
+def find_duplicate_plucks(strikes: list[dict[str, Any]]) -> dict[str, str]:
+    """Link thumb/index reports that use the same audio peak for one string."""
+    by_peak: dict[tuple[int, float], list[dict[str, Any]]] = {}
+    for strike in strikes:
+        onset = strike.get("onset_time_sec")
+        string_id = strike.get("struck_string_id")
+        finger = str(strike.get("finger_type") or "").strip().lower()
+        if string_id is None or onset is None or not isfinite(onset) or finger not in {"thumb", "index"}:
+            continue
+        by_peak.setdefault((string_id, onset), []).append(strike)
+
+    duplicates: dict[str, str] = {}
+    for reports in by_peak.values():
+        fingers = {str(report["finger_type"]).strip().lower() for report in reports}
+        if len(fingers) < 2:
+            continue
+        winner = max(reports, key=lambda report: (report["confidence"], report.get("pitch_conf") or 0.0))
+        for report in reports:
+            if report is not winner:
+                duplicates[report["event_id"]] = winner["event_id"]
+    return duplicates
+
+
 def prepare_onset_strength(
     audio: np.ndarray,
     sr: int,
     hop_length: int,
+    *,
+    frequency_band: tuple[float, float] | None = None,
 ) -> OnsetStrengthCache:
     try:
         import librosa  # type: ignore
@@ -34,7 +60,8 @@ def prepare_onset_strength(
         raise RuntimeError(f"librosa_required_for_onset:{exc}") from exc
 
     y = np.asarray(audio, dtype=np.float32)
-    env = librosa.onset.onset_strength(y=y, sr=int(sr), hop_length=int(hop_length))
+    band = {"fmin": frequency_band[0], "fmax": min(frequency_band[1], sr / 2)} if frequency_band else {}
+    env = librosa.onset.onset_strength(y=y, sr=int(sr), hop_length=int(hop_length), **band)
     env = np.asarray(env, dtype=np.float32)
     frames = np.arange(env.shape[0], dtype=np.int32)
     times = librosa.frames_to_time(frames, sr=int(sr), hop_length=int(hop_length))
@@ -45,6 +72,15 @@ def prepare_onset_strength(
         sr=int(sr),
         debug={"num_frames": int(env.shape[0])},
     )
+
+
+def find_audio_attack_times(audio: np.ndarray, sr: int, *, hop_length: int) -> list[float]:
+    """Find attacks once across the recording, independently of video contacts."""
+    from librosa.onset import onset_detect
+
+    cache = prepare_onset_strength(audio, sr, hop_length, frequency_band=(70.0, 3200.0))
+    peaks = onset_detect(onset_envelope=cache.envelope, sr=sr, hop_length=hop_length)
+    return [float(cache.times_sec[index]) for index in peaks if cache.times_sec[index] < len(audio) / sr]
 
 
 def _slice_by_time(times: np.ndarray, t0: float, t1: float) -> slice:
@@ -62,6 +98,7 @@ def detect_onset_in_window(
     onset_window_sec: float,
     baseline_window_sec: float,
     onset_threshold: float,
+    end_before_sec: float | None = None,
 ) -> OnsetDetectionResult:
     times = cache.times_sec
     env = cache.envelope
@@ -74,6 +111,9 @@ def detect_onset_in_window(
     base_t1 = float(touch_time_sec)
 
     action_sl = _slice_by_time(times, action_t0, action_t1)
+    if end_before_sec is not None and end_before_sec <= action_t1:
+        action_sl = slice(action_sl.start, int(np.searchsorted(times, end_before_sec, side="left")))
+        action_t1 = end_before_sec
     base_sl = _slice_by_time(times, base_t0, base_t1)
     action_env = env[action_sl]
     base_env = env[base_sl]

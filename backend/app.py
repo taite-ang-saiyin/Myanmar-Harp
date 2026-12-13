@@ -17,6 +17,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 if sys.platform.startswith("win"):
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
@@ -37,7 +38,7 @@ ACCURATE_MODE_STRING_INFER_EVERY_N = 1
 ACCURATE_MODE_HAND_PROCESS_WIDTH = 0
 ACCURATE_MODE_HAND_MODEL_COMPLEXITY = 1
 ACCURATE_MODE_MAX_STRIKE_EVENTS = 500
-ACCURATE_MODE_STRIKE_MIN_EVENT_GAP_FRAMES = 6
+DEFAULT_STRIKE_MIN_EVENT_GAP_FRAMES = 2
 ACCURATE_MODE_SHAKE_PROBE_COUNT = 0
 ACCURATE_MODE_MIN_TOUCH_CONFIDENCE = 0.20
 CACHE_OUTPUT_PATH_KEYS = (
@@ -56,8 +57,14 @@ CACHE_SIGNATURE_PATHS = (
     PROJECT_DIR / "app.py",
     PROJECT_DIR / "post_processing.py",
     REPO_DIR / "src" / "pipeline" / "run.py",
+    REPO_DIR / "src" / "pipeline" / "config.py",
     REPO_DIR / "src" / "audio" / "decision.py",
+    REPO_DIR / "src" / "audio" / "onset.py",
+    REPO_DIR / "src" / "audio" / "tuning.py",
     REPO_DIR / "src" / "fusion" / "fuse.py",
+    REPO_DIR / "src" / "video" / "annotate.py",
+    REPO_DIR / "src" / "video" / "releases.py",
+    REPO_DIR / "src" / "video" / "attack_motion.py",
     REPO_DIR / "saung_strike_video_farneback_rules" / "src" / "decision.py",
     STRIKE_CONFIG_PATH,
     PIPELINE_CONFIG_PATH,
@@ -66,6 +73,8 @@ CACHE_SIGNATURE_PATHS = (
 # Ensure project-root imports work even when launching from `backend/`.
 if str(REPO_DIR) not in sys.path:
     sys.path.insert(0, str(REPO_DIR))
+
+from backend.remote_yolo import RemoteYoloError, read_remote_yolo_health, remote_yolo_enabled
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 PREDICTIONS_DIR.mkdir(parents=True, exist_ok=True)
@@ -387,17 +396,10 @@ def _build_touch_events_for_decision(
 
     accepted: list[Any] = []
     last_frame_by_key: dict[tuple[str, int], int] = {}
-    last_frame_by_finger: dict[str, int] = {}
     min_gap = max(1, int(min_gap_frames))
     dropped_by_gap = 0
-    dropped_by_finger_gap = 0
     for frame_idx, event in candidates:
         finger_key = str(event.finger_type).strip().lower()
-        prev_finger = last_frame_by_finger.get(finger_key)
-        if prev_finger is not None and (frame_idx - prev_finger) < min_gap:
-            dropped_by_finger_gap += 1
-            continue
-
         key = (finger_key, int(event.touched_string_id))
         prev = last_frame_by_key.get(key)
         if prev is not None and (frame_idx - prev) < min_gap:
@@ -405,7 +407,6 @@ def _build_touch_events_for_decision(
             continue
         accepted.append(event)
         last_frame_by_key[key] = frame_idx
-        last_frame_by_finger[finger_key] = frame_idx
 
     accepted_before_cap = len(accepted)
     max_events_int = int(max_events)
@@ -452,7 +453,6 @@ def _build_touch_events_for_decision(
         "accepted_events": len(accepted),
         "accepted_before_cap": int(accepted_before_cap),
         "dropped_by_gap": dropped_by_gap,
-        "dropped_by_finger_gap": dropped_by_finger_gap,
         "dropped_by_touch_confidence": int(dropped_by_touch_conf),
         "min_touch_confidence": float(min_touch_conf),
         "max_events": int(max_events),
@@ -872,10 +872,15 @@ def _build_cache_code_signatures() -> dict[str, str | None]:
         except Exception:
             rel = str(path)
         out[rel] = _sha256_file_optional(path)
+    audio_config = _load_yaml_optional(PIPELINE_CONFIG_PATH).get("audio")
+    if not isinstance(audio_config, dict):
+        audio_config = {}
+    tuning_path = REPO_DIR / str(audio_config.get("tuning_table_path", "configs/saung_tuning.json"))
+    out["audio_tuning_table"] = _sha256_file_optional(tuning_path)
     return out
 
 
-def _build_request_cache_key(
+async def _build_request_cache_key(
     *,
     video_bytes: bytes,
     audio_bytes: bytes | None,
@@ -888,6 +893,12 @@ def _build_request_cache_key(
         "request_options": _normalize_cache_value(request_options),
         "code_signatures": _build_cache_code_signatures(),
     }
+    if remote_yolo_enabled():
+        try:
+            health = await run_in_threadpool(read_remote_yolo_health)
+        except RemoteYoloError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        metadata["spark_yolo_model_id"] = health["model_id"]
     cache_key = hashlib.sha256(
         json.dumps(metadata, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     ).hexdigest()
@@ -942,6 +953,9 @@ def _load_cached_response(base_url: str, cache_key: str) -> dict[str, Any] | Non
 
 
 def _store_cached_response(cache_key: str, metadata: dict[str, Any], response: dict[str, Any]) -> None:
+    remote_model_id = metadata.get("spark_yolo_model_id")
+    if remote_model_id and remote_model_id != (response.get("yolo_runtime") or {}).get("model_id"):
+        return
     cache_dir = CACHE_DIR / cache_key
     cache_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = cache_dir / "response.json"
@@ -1001,6 +1015,7 @@ def _run_audio_fusion_postprocess_safe(
             right_video_decision_events_json_path=split_event_files.get("right_decision_events_json_path"),
             annotated_video_path=result.get("out_video_path"),
             string_geometries=result.get("string_geometries"),
+            strings_by_frame_jsonl_path=result.get("strings_by_frame_jsonl_path"),
             config_path=PIPELINE_CONFIG_PATH if PIPELINE_CONFIG_PATH.exists() else None,
             audio_input_path=audio_input_path,
             audio_enabled=audio_enabled,
@@ -1409,7 +1424,7 @@ def _run_prediction_from_saved_video(
     audio_input_path: Path | None = None,
 ) -> dict[str, object]:
     pipeline_started_at = time.perf_counter()
-    if not BEST_MODEL_PATH.exists():
+    if not remote_yolo_enabled() and not BEST_MODEL_PATH.exists():
         raise HTTPException(
             status_code=500,
             detail=f"Model not found: {BEST_MODEL_PATH}",
@@ -1417,7 +1432,7 @@ def _run_prediction_from_saved_video(
 
     string_infer_every_n = ACCURATE_MODE_STRING_INFER_EVERY_N
     max_strike_events = min(int(max_strike_events), ACCURATE_MODE_MAX_STRIKE_EVENTS)
-    strike_min_event_gap_frames = max(int(strike_min_event_gap_frames), ACCURATE_MODE_STRIKE_MIN_EVENT_GAP_FRAMES)
+    strike_min_event_gap_frames = max(1, int(strike_min_event_gap_frames))
 
     hand_process_width = ACCURATE_MODE_HAND_PROCESS_WIDTH
     hand_model_complexity = ACCURATE_MODE_HAND_MODEL_COMPLEXITY
@@ -1434,10 +1449,7 @@ def _run_prediction_from_saved_video(
     )
 
     try:
-        try:
-            from .post_processing import detect_audio_tag, detect_video_codec_tag, run_video_predict, transcode_to_h264
-        except ImportError:
-            from post_processing import detect_audio_tag, detect_video_codec_tag, run_video_predict, transcode_to_h264
+        from backend.post_processing import detect_audio_tag, detect_video_codec_tag, run_video_predict, transcode_to_h264
 
         input_has_audio_track = bool(detect_audio_tag(upload_path))
         result = run_video_predict(
@@ -1456,6 +1468,8 @@ def _run_prediction_from_saved_video(
             draw_hand_labels=draw_hand_labels,
             hand_pipeline_enabled=hand_pipeline_enabled,
         )
+    except RemoteYoloError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=f"Prediction failed: {exc}") from exc
 
@@ -1743,7 +1757,7 @@ def _run_prediction_from_saved_video(
     )
     recognized_notes = [
         str(event.get("note_name"))
-        for event in _events_from_payload(right_audio_strike_payload)
+        for event in _events_from_payload(right_av_strike_payload)
         if event.get("note_name")
     ]
     final_annotated_video_path = av_inference.get("annotated_video_path") or str(out_video_path)
@@ -2029,14 +2043,14 @@ async def start_predict_video_job(
     hand_pipeline_enabled: bool | None = None,
     enable_strike_decision: bool = True,
     max_strike_events: int = 400,
-    strike_min_event_gap_frames: int = 4,
+    strike_min_event_gap_frames: int = DEFAULT_STRIKE_MIN_EVENT_GAP_FRAMES,
     include_strike_debug: bool = False,
     fusion_mode: str | None = None,
     audio_enabled: bool | None = None,
     audio_decision_mode: str | None = None,
     enable_debug_report: bool = True,
 ) -> dict[str, Any]:
-    if not BEST_MODEL_PATH.exists():
+    if not remote_yolo_enabled() and not BEST_MODEL_PATH.exists():
         raise HTTPException(status_code=500, detail=f"Model not found: {BEST_MODEL_PATH}")
 
     content_type = request.headers.get("content-type", "")
@@ -2065,7 +2079,7 @@ async def start_predict_video_job(
         enable_debug_report=enable_debug_report,
         audio_input=False,
     )
-    cache_key, cache_metadata = _build_request_cache_key(
+    cache_key, cache_metadata = await _build_request_cache_key(
         video_bytes=payload,
         audio_bytes=None,
         request_options=request_options,
@@ -2143,14 +2157,14 @@ async def predict_video(
     hand_pipeline_enabled: bool | None = None,
     enable_strike_decision: bool = True,
     max_strike_events: int = 400,
-    strike_min_event_gap_frames: int = 4,
+    strike_min_event_gap_frames: int = DEFAULT_STRIKE_MIN_EVENT_GAP_FRAMES,
     include_strike_debug: bool = False,
     fusion_mode: str | None = None,
     audio_enabled: bool | None = None,
     audio_decision_mode: str | None = None,
     enable_debug_report: bool = True,
 ) -> dict[str, object]:
-    if not BEST_MODEL_PATH.exists():
+    if not remote_yolo_enabled() and not BEST_MODEL_PATH.exists():
         raise HTTPException(
             status_code=500,
             detail=f"Model not found: {BEST_MODEL_PATH}",
@@ -2187,7 +2201,7 @@ async def predict_video(
         "enable_debug_report": bool(enable_debug_report),
         "audio_input": False,
     }
-    cache_key, cache_metadata = _build_request_cache_key(
+    cache_key, cache_metadata = await _build_request_cache_key(
         video_bytes=payload,
         audio_bytes=None,
         request_options=request_options,
@@ -2508,7 +2522,7 @@ async def predict_video(
 async def predict_multipart(
     request: Request,
 ) -> dict[str, object]:
-    if not BEST_MODEL_PATH.exists():
+    if not remote_yolo_enabled() and not BEST_MODEL_PATH.exists():
         raise HTTPException(status_code=500, detail=f"Model not found: {BEST_MODEL_PATH}")
 
     content_type_header = str(request.headers.get("content-type") or "").lower()
@@ -2575,7 +2589,7 @@ async def predict_multipart(
     hand_pipeline_enabled = _get_opt_bool("hand_pipeline_enabled")
     enable_strike_decision = _coerce_bool(form.get("enable_strike_decision", True), default=True)
     max_strike_events = _get_int("max_strike_events", 400)
-    strike_min_event_gap_frames = _get_int("strike_min_event_gap_frames", 4)
+    strike_min_event_gap_frames = _get_int("strike_min_event_gap_frames", DEFAULT_STRIKE_MIN_EVENT_GAP_FRAMES)
     include_strike_debug = _coerce_bool(form.get("include_strike_debug", False), default=False)
     fusion_mode = _get_text("fusion_mode", None)
     audio_enabled = _get_opt_bool("audio_enabled")
@@ -2615,7 +2629,7 @@ async def predict_multipart(
         "audio_enabled": audio_enabled,
         "audio_input": bool(audio_bytes is not None),
     }
-    cache_key, cache_metadata = _build_request_cache_key(
+    cache_key, cache_metadata = await _build_request_cache_key(
         video_bytes=video_bytes,
         audio_bytes=audio_bytes,
         request_options=request_options,

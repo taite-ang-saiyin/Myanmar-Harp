@@ -6,6 +6,7 @@
 fastapi
 uvicorn
 python-multipart
+requests
 
 # Core CV / audio pipeline
 numpy

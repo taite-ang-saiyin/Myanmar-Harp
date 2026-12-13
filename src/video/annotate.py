@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from math import isfinite
 from pathlib import Path
 import time
 from typing import Any
@@ -73,7 +75,7 @@ def _parse_point(v: Any) -> tuple[int, int] | None:
         return None
     x = _float_or_none(v[0])
     y = _float_or_none(v[1])
-    if x is None or y is None:
+    if x is None or y is None or not (isfinite(x) and isfinite(y)):
         return None
     return int(round(x)), int(round(y))
 
@@ -95,6 +97,35 @@ def _build_string_endpoint_map(string_geometries: Any) -> dict[int, tuple[tuple[
             continue
         out[int(sid)] = (p1, p2)
     return out
+
+
+def _read_frame_endpoints(path: str | Path) -> dict[int, dict[int, tuple[tuple[int, int], tuple[int, int]]]]:
+    frames: dict[int, dict[int, tuple[tuple[int, int], tuple[int, int]]]] = {}
+    try:
+        with Path(path).open("r", encoding="utf-8", errors="replace") as source:
+            for line in source:
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(record, dict):
+                    continue
+                frame_index = _int_or_none(record.get("frame_index"))
+                strings = record.get("strings")
+                if frame_index is None or not isinstance(strings, list):
+                    continue
+                endpoints = {}
+                for row in strings:
+                    if not isinstance(row, list) or len(row) < 5:
+                        continue
+                    sid = _int_or_none(row[0])
+                    p1, p2 = _parse_point(row[1:3]), _parse_point(row[3:5])
+                    if sid is not None and p1 is not None and p2 is not None:
+                        endpoints[sid] = (p1, p2)
+                frames[frame_index] = endpoints
+    except OSError:
+        pass
+    return frames
 
 
 def _build_strike_highlights(
@@ -163,6 +194,7 @@ def overlay_av_decisions_on_video(
     fusion_decision_payload: dict[str, Any],
     fusion_strike_payload: dict[str, Any] | None = None,
     string_geometries: list[dict[str, Any]] | None = None,
+    strings_by_frame_jsonl_path: str | Path | None = None,
     source_with_audio: str | Path | None = None,
     hold_frames: int = 10,
 ) -> dict[str, Any]:
@@ -190,13 +222,22 @@ def overlay_av_decisions_on_video(
         return {"ok": False, "error": "invalid_video_dimensions"}
 
     overlays = _build_event_overlays(fusion_decision_payload, fps=fps, hold_frames=hold_frames)
-    string_endpoint_map = _build_string_endpoint_map(string_geometries)
     strike_highlights = _build_strike_highlights(
         fusion_strike_payload=fusion_strike_payload,
         fusion_decision_payload=fusion_decision_payload,
         fps=fps,
         hold_frames=hold_frames,
     )
+    use_frame_tracks = strings_by_frame_jsonl_path is not None
+    frame_endpoints = {}
+    static_endpoints = {}
+    if strings_by_frame_jsonl_path is not None:
+        frame_endpoints = _read_frame_endpoints(strings_by_frame_jsonl_path)
+    else:
+        static_endpoints = _build_string_endpoint_map(string_geometries)
+    available_ids = set(static_endpoints)
+    for endpoints in frame_endpoints.values():
+        available_ids.update(endpoints)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
     writer = cv2.VideoWriter(str(out_path), fourcc, fps, (width, height))
@@ -206,7 +247,9 @@ def overlay_av_decisions_on_video(
 
     font = cv2.FONT_HERSHEY_SIMPLEX
     frame_idx = 0
+    string_frames_drawn = 0
     strike_frames_drawn = 0
+    strike_frames_missing_geometry = 0
     draw_started_at = time.perf_counter()
     try:
         while True:
@@ -214,24 +257,23 @@ def overlay_av_decisions_on_video(
             if not ok:
                 break
 
-            struck_sids = strike_highlights.get(frame_idx, [])
-            if struck_sids and string_endpoint_map:
+            detected_endpoints = frame_endpoints.get(frame_idx, {})
+            strike_endpoints = detected_endpoints if use_frame_tracks else static_endpoints
+            struck_sids = set(strike_highlights.get(frame_idx, ()))
+            drawable_strikes = struck_sids & strike_endpoints.keys()
+            if struck_sids - drawable_strikes:
+                strike_frames_missing_geometry += 1
+            if detected_endpoints or drawable_strikes:
                 highlight_overlay = frame.copy()
-                drawn_any = False
-                # Draw only unique string ids in this frame to avoid overdrawing duplicates.
-                for sid in sorted(set(int(s) for s in struck_sids)):
-                    endpoints = string_endpoint_map.get(int(sid))
-                    if endpoints is None:
-                        continue
-                    p1, p2 = endpoints
-                    cv2.line(highlight_overlay, p1, p2, (0, 120, 255), 8, cv2.LINE_AA)
-                    cv2.line(highlight_overlay, p1, p2, (0, 255, 255), 4, cv2.LINE_AA)
-                    cv2.circle(highlight_overlay, p1, 6, (0, 255, 255), -1, cv2.LINE_AA)
-                    cv2.circle(highlight_overlay, p2, 6, (0, 255, 255), -1, cv2.LINE_AA)
-                    drawn_any = True
-                if drawn_any:
-                    cv2.addWeighted(highlight_overlay, 0.75, frame, 0.25, 0.0, frame)
-                    strike_frames_drawn += 1
+                strings_to_draw = (
+                    detected_endpoints.values() if use_frame_tracks
+                    else (static_endpoints[sid] for sid in sorted(drawable_strikes))
+                )
+                for p1, p2 in strings_to_draw:
+                    cv2.line(highlight_overlay, p1, p2, (255, 205, 65), 2, cv2.LINE_AA)
+                cv2.addWeighted(highlight_overlay, 0.75, frame, 0.25, 0.0, frame)
+                string_frames_drawn += bool(detected_endpoints)
+                strike_frames_drawn += bool(drawable_strikes)
 
             lines = overlays.get(frame_idx, [])
             # Header strip
@@ -279,8 +321,11 @@ def overlay_av_decisions_on_video(
         "output_video_path": str(final_path),
         "fps": fps,
         "frames_annotated": int(frame_idx),
+        "detected_string_highlight_frames": string_frames_drawn,
         "strike_highlight_frames": int(strike_frames_drawn),
-        "strike_highlight_strings_available": int(len(string_endpoint_map)),
+        "strike_highlight_strings_available": len(available_ids),
+        "strike_highlight_geometry_source": "per_frame" if use_frame_tracks else "static",
+        "strike_highlight_frames_missing_geometry": strike_frames_missing_geometry,
         "transcoded": bool(transcoded),
         "audio_muxed": bool(audio_muxed),
         "draw_elapsed_sec": float(draw_elapsed_sec),

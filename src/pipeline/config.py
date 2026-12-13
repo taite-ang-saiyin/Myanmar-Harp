@@ -101,7 +101,7 @@ DEFAULT_PIPELINE_CONFIG: dict[str, Any] = {
     },
     "audio": {
         "enabled": True,
-        "decision_mode": "onset_only",  # onset_only | onset_pitch_match
+        "decision_mode": "audio_first",  # audio_first | onset_only | onset_pitch_match
         "sample_rate": 16000,
         "extract_audio": True,
         "onset_window_sec": 0.18,
@@ -114,7 +114,7 @@ DEFAULT_PIPELINE_CONFIG: dict[str, Any] = {
         "max_f0_hz": 1000.0,
         "min_pitch_conf": 0.50,
         "max_cents_error": 50.0,
-        "require_cv_vibration_for_audio_strike": True,
+        "require_cv_vibration_for_audio_strike": False,
         "candidate_radius_default": 2,
         "candidate_radius_close_contact": 1,
         "contact_dist_px_thr": 8.0,

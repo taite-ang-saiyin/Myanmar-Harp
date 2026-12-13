@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.audio.decision import build_canonical_right_events
+from src.audio.onset import find_duplicate_plucks
 from src.io.json_utils import build_meta
 from src.pipeline.config import confidence_label
 
@@ -147,9 +148,13 @@ def _touch_key_from_touch_subset(t: dict[str, Any]) -> tuple[int | None, str, in
     )
 
 
-def _touch_key_from_video(v: dict[str, Any]) -> tuple[int | None, str, int | None]:
+def _touch_key_from_video(v: dict[str, Any], fps: float) -> tuple[int | None, str, int | None]:
+    frame = _int_or_none(v.get("frame_index"))
+    timestamp = _float_or_none(v.get("time_sec"))
+    if frame is None and timestamp is not None:
+        frame = int(round(timestamp * fps))
     return (
-        _int_or_none(v.get("frame_index")),
+        frame,
         str(v.get("finger_type") or "").strip().lower(),
         _int_or_none(v.get("touched_id")),
     )
@@ -158,22 +163,17 @@ def _touch_key_from_video(v: dict[str, Any]) -> tuple[int | None, str, int | Non
 def _align_video_to_canonical(
     canonical_events: list[dict[str, Any]],
     video_decision_events: list[dict[str, Any]],
+    fps: float,
 ) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     if not canonical_events or not video_decision_events:
-        return out
-
-    # Fast path: same count, preserve order.
-    if len(canonical_events) == len(video_decision_events):
-        for ev, vd in zip(canonical_events, video_decision_events):
-            out[str(ev.get("event_id"))] = vd
         return out
 
     by_key: dict[tuple[int | None, str, int | None], list[dict[str, Any]]] = {}
     for vd in video_decision_events:
         if not isinstance(vd, dict):
             continue
-        by_key.setdefault(_touch_key_from_video(vd), []).append(vd)
+        by_key.setdefault(_touch_key_from_video(vd, fps), []).append(vd)
     for ev in canonical_events:
         key = _touch_key_from_touch_subset(ev)
         choices = by_key.get(key) or []
@@ -209,6 +209,7 @@ def _select_timing(
     audio: dict[str, Any],
     fps: float,
     timing_source: str,
+    struck_string_id: int | None,
 ) -> dict[str, Any]:
     v_frame = _int_or_none(video.get("frame_index"))
     v_time = _float_or_none(video.get("time_sec"))
@@ -225,9 +226,17 @@ def _select_timing(
     elif source == "audio":
         onset_frame = a_onset_frame
         onset_time = a_onset_time
+    elif (
+        struck_string_id is not None
+        and struck_string_id == audio.get("struck_string_id")
+        and audio.get("status") in {"strike", "duplicate_strike"}
+        and a_onset_time is not None
+    ):
+        onset_frame = a_onset_frame
+        onset_time = a_onset_time
     else:
-        onset_frame = v_frame if v_frame is not None else a_onset_frame
-        onset_time = v_time if v_time is not None else a_onset_time
+        onset_frame = v_frame
+        onset_time = v_time
 
     return {
         "onset_frame": onset_frame,
@@ -245,7 +254,9 @@ def _fuse_one(
     thresholds: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     video_strike = video.get("status") == "strike" and video.get("struck_string_id") is not None
-    audio_strike = audio.get("status") == "strike" and audio.get("struck_string_id") is not None
+    # A repeated audio peak still provides evidence for this contact. Count it
+    # once after fusion has resolved each candidate's final string.
+    audio_strike = audio.get("status") in {"strike", "duplicate_strike"} and audio.get("struck_string_id") is not None
     video_conf = float(video.get("confidence") or 0.0)
     audio_conf = float(audio.get("confidence") or 0.0)
     prefer_audio_when_conf_ge = float(fusion_cfg.get("prefer_audio_when_conf_ge", 0.75))
@@ -304,6 +315,16 @@ def _fuse_one(
 
     # av_fuse
     if video_strike and audio_strike:
+        if audio.get("recognition_source") in {"cv_vibration_map", "cv_vibration_fallback"}:
+            fused.update(
+                status="strike",
+                struck_string_id=int(video["struck_string_id"]),
+                confidence=video_conf,
+                confidence_label=confidence_label(video_conf, thresholds),
+                strategy="fallback_video",
+            )
+            return fused, debug
+
         if int(video.get("struck_string_id")) == int(audio.get("struck_string_id")):
             conf = max(video_conf, audio_conf)
             conf = min(1.0, conf + 0.10 + 0.10 * min(video_conf, audio_conf))
@@ -422,10 +443,13 @@ def fuse_audio_video_decisions(
             video_decision_events = [ev for ev in video_decision_payload.get("events", []) if isinstance(ev, dict)]
 
     audio_decision_events = []
+    audio_attack_timeline = False
     if isinstance(audio_decision_payload, dict) and isinstance(audio_decision_payload.get("events"), list):
         audio_decision_events = [ev for ev in audio_decision_payload.get("events", []) if isinstance(ev, dict)]
+        audio_meta = audio_decision_payload.get("meta")
+        audio_attack_timeline = isinstance(audio_meta, dict) and audio_meta.get("phase") == "audio_attack_timeline"
 
-    if audio_decision_events:
+    if audio_decision_events or audio_attack_timeline:
         canonical_events = []
         for a in audio_decision_events:
             touch = a.get("touch") if isinstance(a.get("touch"), dict) else {}
@@ -441,15 +465,15 @@ def fuse_audio_video_decisions(
             video_decision_events=video_decision_events if video_decision_events else None,
         )
 
-    video_by_event_id = _align_video_to_canonical(canonical_events, video_decision_events)
+    video_by_event_id = {} if audio_attack_timeline else _align_video_to_canonical(canonical_events, video_decision_events, fps_safe)
     audio_by_event_id = _align_audio_to_canonical(canonical_events, audio_decision_events)
 
     fused_events: list[dict[str, Any]] = []
     fused_strikes: list[dict[str, Any]] = []
     for ev in canonical_events:
         event_id = str(ev.get("event_id"))
-        video_raw = video_by_event_id.get(event_id)
         audio_raw = audio_by_event_id.get(event_id)
+        video_raw = audio_raw.get("video_evidence") if audio_attack_timeline and audio_raw else video_by_event_id.get(event_id)
         video = _video_summary(video_raw, fps_safe, thresholds)
         audio = _audio_summary(audio_raw, thresholds)
         fusion, _ = _fuse_one(
@@ -459,11 +483,18 @@ def fuse_audio_video_decisions(
             fusion_cfg=fusion_cfg,
             thresholds=thresholds,
         )
+        if audio_attack_timeline and audio.get("status") == "string_unknown":
+            fusion.update(status="string_unknown", strategy="audio_onset")
+        elif audio_attack_timeline and str(audio.get("recognition_source") or "").startswith("visual_release"):
+            fusion["strategy"] = "audio_onset_visual_release"
+        elif audio_attack_timeline and audio.get("recognition_source") == "audio_onset_fresh_vibration":
+            fusion["strategy"] = "audio_onset_fresh_vibration"
         fusion["timing"] = _select_timing(
             video=video,
             audio=audio,
             fps=fps_safe,
-            timing_source=str(fusion_cfg.get("timing_source", "hybrid")),
+            timing_source="audio" if audio_attack_timeline else str(fusion_cfg.get("timing_source", "hybrid")),
+            struck_string_id=_int_or_none(fusion.get("struck_string_id")),
         )
         touch_subset = {
             "timestamp_sec": _float_or_none(ev.get("timestamp_sec", ev.get("time_sec"))),
@@ -487,11 +518,15 @@ def fuse_audio_video_decisions(
             fused_string_id = _int_or_none(fusion.get("struck_string_id"))
             audio_string_id = _int_or_none(audio.get("struck_string_id"))
             audio_note_matches_fusion = fused_string_id is not None and fused_string_id == audio_string_id
+            timing = fusion["timing"]
+            onset_time = timing.get("onset_time_sec")
+            onset_frame = timing.get("onset_frame")
             fused_strikes.append(
                 {
                     "event_id": event_id,
-                    "timestamp_sec": row["fusion"]["timing"].get("onset_time_sec") or touch_subset.get("timestamp_sec"),
-                    "frame_index": row["fusion"]["timing"].get("onset_frame") or touch_subset.get("frame_index"),
+                    "timestamp_sec": onset_time if onset_time is not None else touch_subset.get("timestamp_sec"),
+                    "onset_time_sec": audio.get("onset_time_sec") if mode != "video_only" and audio_note_matches_fusion else None,
+                    "frame_index": onset_frame if onset_frame is not None else touch_subset.get("frame_index"),
                     "finger_type": touch_subset.get("finger_type"),
                     "touched_string_id": touch_subset.get("touched_string_id"),
                     "struck_string_id": fused_string_id,
@@ -512,6 +547,13 @@ def fuse_audio_video_decisions(
                 }
             )
 
+    duplicate_plucks = find_duplicate_plucks(fused_strikes)
+    for row in fused_events:
+        winner_id = duplicate_plucks.get(row["event_id"])
+        if winner_id is not None:
+            row["fusion"].update(status="duplicate_strike", duplicate_of_event_id=winner_id)
+    fused_strikes = [strike for strike in fused_strikes if strike["event_id"] not in duplicate_plucks]
+    fused_strikes.sort(key=lambda event: event["timestamp_sec"] if event["timestamp_sec"] is not None else float("inf"))
     fusion_status_counts = Counter(str(row.get("fusion", {}).get("status", "")) for row in fused_events)
     fusion_strategy_counts = Counter(str(row.get("fusion", {}).get("strategy", "")) for row in fused_events)
     fusion_conf_counts = Counter(str(row.get("fusion", {}).get("confidence_label", "")) for row in fused_events if row.get("fusion", {}).get("status") == "strike")
@@ -522,7 +564,8 @@ def fuse_audio_video_decisions(
         extra={
             "phase": "av_fusion",
             "mode": mode,
-            "timing_source": str(fusion_cfg.get("timing_source", "hybrid")),
+            "timing_source": "audio" if audio_attack_timeline else str(fusion_cfg.get("timing_source", "hybrid")),
+            "audio_attack_timeline": audio_attack_timeline,
         },
     )
     decision_payload = {

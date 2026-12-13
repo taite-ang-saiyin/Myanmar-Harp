@@ -39,6 +39,8 @@ def load_tuning_table(path: str | Path) -> dict[int, TuningEntry]:
             continue
         sid = int(item["string_id"])
         hz = float(item["frequency_hz"])
+        if sid <= 0 or not math.isfinite(hz) or hz <= 0:
+            raise ValueError(f"Invalid tuning entry for string {sid}: {p}")
         out[sid] = TuningEntry(string_id=sid, frequency_hz=hz, note_name=item.get("note_name"))
     if not out:
         raise ValueError(f"Empty tuning table: {p}")

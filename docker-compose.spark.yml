@@ -1,0 +1,30 @@
+services:
+  yolo:
+    platform: linux/arm64
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.spark
+    gpus: all
+    ports:
+      - '${SPARK_YOLO_BIND_HOST:-127.0.0.1}:${SPARK_YOLO_PORT:-8010}:8010'
+    environment:
+      PYTHONUNBUFFERED: "1"
+      SPARK_YOLO_TOKEN: ${SPARK_YOLO_TOKEN:?Set SPARK_YOLO_TOKEN in .env.yolo.local}
+    volumes:
+      - type: bind
+        source: ${SPARK_YOLO_WEIGHTS:-./harp_pose_v11m_prepped/weights/best.pt}
+        target: /models/best.pt
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, urllib.request; req = urllib.request.Request('http://127.0.0.1:8010/health', headers={'Authorization': 'Bearer ' + os.environ['SPARK_YOLO_TOKEN']}); urllib.request.urlopen(req, timeout=5).close()"
+      interval: 15s
+      timeout: 6s
+      retries: 4
+      start_period: 90s
+    restart: unless-stopped
