@@ -74,7 +74,7 @@ CACHE_SIGNATURE_PATHS = (
 if str(REPO_DIR) not in sys.path:
     sys.path.insert(0, str(REPO_DIR))
 
-from backend.remote_yolo import RemoteYoloError, read_remote_yolo_health, remote_yolo_enabled
+from backend.remote_yolo import RemoteYoloError, read_remote_yolo_health, remote_yolo_enabled, remote_yolo_transport
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 PREDICTIONS_DIR.mkdir(parents=True, exist_ok=True)
@@ -896,6 +896,7 @@ async def _build_request_cache_key(
     if remote_yolo_enabled():
         try:
             health = await run_in_threadpool(read_remote_yolo_health)
+            metadata["spark_yolo_transport"] = remote_yolo_transport(health)
         except RemoteYoloError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         metadata["spark_yolo_model_id"] = health["model_id"]
@@ -954,8 +955,10 @@ def _load_cached_response(base_url: str, cache_key: str) -> dict[str, Any] | Non
 
 def _store_cached_response(cache_key: str, metadata: dict[str, Any], response: dict[str, Any]) -> None:
     remote_model_id = metadata.get("spark_yolo_model_id")
-    if remote_model_id and remote_model_id != (response.get("yolo_runtime") or {}).get("model_id"):
-        return
+    if remote_model_id:
+        runtime = response.get("yolo_runtime") or {}
+        if (remote_model_id, metadata.get("spark_yolo_transport")) != (runtime.get("model_id"), runtime.get("transport")):
+            return
     cache_dir = CACHE_DIR / cache_key
     cache_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = cache_dir / "response.json"

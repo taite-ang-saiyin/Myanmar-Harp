@@ -11,11 +11,12 @@ from ultralytics import YOLO
 import argparse
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 
 if __package__:
-    from .remote_yolo import RemoteYolo, remote_yolo_enabled
+    from .remote_yolo import VIDEO_CONTAINERS, RemoteYolo, RemoteYoloError, remote_yolo_enabled
 else:
-    from remote_yolo import RemoteYolo, remote_yolo_enabled
+    from remote_yolo import VIDEO_CONTAINERS, RemoteYolo, RemoteYoloError, remote_yolo_enabled
 
 try:
     import mediapipe as mp
@@ -1268,6 +1269,24 @@ def _find_ffmpeg_executable() -> str | None:
         return None
 
 
+def _copy_video_track(source: Path, directory: Path) -> Path:
+    ffmpeg = _find_ffmpeg_executable()
+    if ffmpeg is None:
+        raise RemoteYoloError("Install FFmpeg on Windows or select the Spark frames transport.")
+    suffix = source.suffix.lower()
+    output = directory / f"video{suffix if suffix in VIDEO_CONTAINERS else '.mkv'}"
+    command = [
+        ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-copyts", "-i", str(source),
+        "-map", "0:V:0", "-c:v", "copy", "-an", "-sn", "-dn", "-map_metadata", "-1",
+        "-map_chapters", "-1", str(output),
+    ]
+    try:
+        subprocess.run(command, check=True, capture_output=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise RemoteYoloError("FFmpeg could not copy the compressed video track. Use the Spark frames transport for this clip.") from exc
+    return output
+
+
 def _probe_media_stream_lines(video_path: Path) -> str | None:
     ffmpeg_exe = _find_ffmpeg_executable()
     if ffmpeg_exe is None or not video_path.exists():
@@ -2029,6 +2048,15 @@ def run_video_predict(
     loop_started_at = time.perf_counter()
 
     def iter_video_frames_with_batched_yolo():
+        if use_spark and yolo_runtime.get("transport") == "video":
+            with TemporaryDirectory(prefix="harp-yolo-") as directory:
+                started_remux = time.perf_counter()
+                video_only = _copy_video_track(video_path, Path(directory))
+                yolo_runtime["remote_remux_sec"] = time.perf_counter() - started_remux
+                yield from model.video_results(
+                    video_only, cap, imgsz=IMGSZ, conf=DET_CONF, stride=string_infer_every_n
+                )
+            return
         batch_size = int(yolo_runtime.get("batch_size", 1) or 1)
         batching_enabled = batch_size > 1 and string_infer_every_n == 1
         if batching_enabled:
@@ -2258,10 +2286,9 @@ def run_video_predict(
             hands_detector_sync_right.close()
         if strings_by_frame_file is not None:
             strings_by_frame_file.close()
-
-    cap.release()
-    if writer is not None:
-        writer.release()
+        cap.release()
+        if writer is not None:
+            writer.release()
 
     if show_preview:
         cv2.destroyAllWindows()

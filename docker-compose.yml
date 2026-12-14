@@ -19,6 +19,7 @@ services:
       YOLO_DEVICE: cpu
       SPARK_YOLO_URL: ${SPARK_YOLO_URL:-}
       SPARK_YOLO_TOKEN: ${SPARK_YOLO_TOKEN:-}
+      SPARK_YOLO_TRANSPORT: ${SPARK_YOLO_TRANSPORT:-auto}
       YOLO_BATCH_SIZE: ${YOLO_BATCH_SIZE:-4}
 
   frontend:

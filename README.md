@@ -125,7 +125,7 @@ The bundled tuning table is provisional. To use measured tuning, record one clea
 
 ## Run YOLO on a DGX Spark with Docker
 
-The Spark runs the harp pose model on its GPU and returns bounding boxes and keypoints. The Windows computer runs the frontend, decodes the input, tracks hands, detects plucks, analyzes audio, and renders the annotated video. The backend sends lossless PNG frames in batches of four by default, then uses the returned results in frame order. Original video and audio files, uploaded jobs, and annotated output are stored locally.
+The Spark runs the harp pose model on its GPU and returns bounding boxes and keypoints. Windows copies the compressed video track into one upload without re-encoding it. The Spark decodes the video for YOLO, and Windows verifies frame numbers, dimensions, rotation, and timestamps before applying the results. The frontend, hand tracking, vibration analysis, audio processing, and video rendering run on Windows. The original upload, audio, and annotated output are stored locally.
 
 Use a trusted private network. Both machines need the same strong random token. The Spark endpoint uses HTTP, so use a protected network or encrypted tunnel when sending performance footage.
 
@@ -152,7 +152,9 @@ The health check runs after the CUDA model loads. See [NVIDIA’s DGX Spark cont
 docker compose --env-file .env.yolo.local up --build -d
 ```
 
-Open the [local analyzer](http://localhost:5173) and upload a video. A successful job returns `yolo_runtime.provider = "remote"`, `device = "cuda:0"`, the GPU name, and timing for PNG encoding, the remote round trip, and worker inference. Use a fresh upload or check `cache_hit` when measuring new timings. A Spark outage or token mismatch is reported as a processing error.
+Open the [local analyzer](http://localhost:5173) and upload a video. The job reports `yolo_runtime.transport = "video"` for the compressed path, along with bytes uploaded, frame alignment, and time spent copying the video track, waiting for the Spark, decoding on the Spark, and running YOLO. Use a fresh upload or check `cache_hit` when measuring timings.
+
+`SPARK_YOLO_TRANSPORT=auto` uses compressed video with an updated worker and PNG batches with an older worker. Use `video` to require a compressed upload, or `frames` for a clip that cannot be copied or aligned across the two decoders. Rebuild the Spark container after updating its worker code.
 
 To use the local CPU for YOLO, leave `SPARK_YOLO_URL` unset and use the weights in the checkout.
 
