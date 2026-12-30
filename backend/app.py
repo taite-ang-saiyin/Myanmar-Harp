@@ -59,6 +59,7 @@ CACHE_SIGNATURE_PATHS = (
     REPO_DIR / "src" / "pipeline" / "run.py",
     REPO_DIR / "src" / "pipeline" / "config.py",
     REPO_DIR / "src" / "audio" / "decision.py",
+    REPO_DIR / "src" / "audio" / "attack_estimate.py",
     REPO_DIR / "src" / "audio" / "onset.py",
     REPO_DIR / "src" / "audio" / "tuning.py",
     REPO_DIR / "src" / "fusion" / "fuse.py",
@@ -74,7 +75,14 @@ CACHE_SIGNATURE_PATHS = (
 if str(REPO_DIR) not in sys.path:
     sys.path.insert(0, str(REPO_DIR))
 
-from backend.remote_yolo import RemoteYoloError, read_remote_yolo_health, remote_yolo_enabled, remote_yolo_transport
+from backend.remote_yolo import (
+    RemoteYoloError,
+    read_remote_yolo_health,
+    remote_hand_model_id,
+    remote_yolo_enabled,
+    remote_yolo_transport,
+    spark_hand_tracking_enabled,
+)
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 PREDICTIONS_DIR.mkdir(parents=True, exist_ok=True)
@@ -900,6 +908,12 @@ async def _build_request_cache_key(
         except RemoteYoloError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         metadata["spark_yolo_model_id"] = health["model_id"]
+        if (
+            spark_hand_tracking_enabled()
+            and request_options.get("enable_hand_tracking")
+            and request_options.get("hand_pipeline_enabled") is not False
+        ):
+            metadata["spark_hand_model_id"] = remote_hand_model_id(health, metadata["spark_yolo_transport"])
     cache_key = hashlib.sha256(
         json.dumps(metadata, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     ).hexdigest()
@@ -958,6 +972,8 @@ def _store_cached_response(cache_key: str, metadata: dict[str, Any], response: d
     if remote_model_id:
         runtime = response.get("yolo_runtime") or {}
         if (remote_model_id, metadata.get("spark_yolo_transport")) != (runtime.get("model_id"), runtime.get("transport")):
+            return
+        if metadata.get("spark_hand_model_id") != runtime.get("hand_model_id"):
             return
     cache_dir = CACHE_DIR / cache_key
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -1470,6 +1486,7 @@ def _run_prediction_from_saved_video(
             hand_model_complexity=hand_model_complexity,
             draw_hand_labels=draw_hand_labels,
             hand_pipeline_enabled=hand_pipeline_enabled,
+            prefer_spark_hands=spark_hand_tracking_enabled() and hand_pipeline_enabled is not False,
         )
     except RemoteYoloError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -1862,6 +1879,10 @@ def _run_prediction_from_saved_video(
         "yolo_runtime": result.get("yolo_runtime"),
         "hand_tracking_enabled": result.get("hand_tracking_enabled"),
         "hand_pipeline_enabled": result.get("hand_pipeline_enabled"),
+        "hand_backend": result.get("hand_backend"),
+        "hand_inference_sec": result.get("hand_inference_sec"),
+        "spark_hand_frames": result.get("spark_hand_frames"),
+        "local_hand_frames": result.get("local_hand_frames"),
         "hand_frames_detected": int(result.get("hand_frames_detected", 0)),
         "hand_fingertips_drawn": int(result.get("hand_fingertips_drawn", 0)),
         "touch_events_count": int(result.get("touch_events_count", 0)),

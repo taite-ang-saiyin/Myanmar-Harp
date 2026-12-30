@@ -154,6 +154,8 @@ docker compose --env-file .env.yolo.local up --build -d
 
 Open the [local analyzer](http://localhost:5173) and upload a video. The job reports `yolo_runtime.transport = "video"` for the compressed path, along with bytes uploaded, frame alignment, and time spent copying the video track, waiting for the Spark, decoding on the Spark, and running YOLO. Use a fresh upload or check `cache_hit` when measuring timings.
 
+The Windows analyzer uses local CPU MediaPipe by default. To try Spark hand tracking, rebuild both containers and set `SPARK_HAND_TRACKING=1` in the Windows environment file. The Spark image includes the MediaPipe hand model and sends frame-aligned landmarks in the same compressed video request as YOLO. The local tracker uses separate harp crops on frames where Spark cannot distinguish both hands. Older workers and frame uploads use local hand tracking. The prediction result shows the hand tracking device and the Spark hand inference time when applicable.
+
 `SPARK_YOLO_TRANSPORT=auto` uses compressed video with an updated worker and PNG batches with an older worker. Use `video` to require a compressed upload, or `frames` for a clip that cannot be copied or aligned across the two decoders. Rebuild the Spark container after updating its worker code.
 
 To use the local CPU for YOLO, leave `SPARK_YOLO_URL` unset and use the weights in the checkout.
@@ -161,6 +163,28 @@ To use the local CPU for YOLO, leave `SPARK_YOLO_URL` unset and use the weights 
 ```bash
 docker compose up --build
 ```
+
+## Compare thin-string motion on the CPU
+
+Upload a video through the local UI with strike analysis enabled. The backend writes the right-hand decisions and per-frame string geometry to `backend/touch_events/best/`. Pass those exports and the original video to the offline comparison. The four `--body-roi` values are the source-pixel x, y, width and height of a textured part of the harp body that stays clear of the player's hands.
+
+```powershell
+$id = "YOUR_UPLOAD_ID"
+$rootPath = (Resolve-Path -LiteralPath ".").Path
+docker run --rm -v "${rootPath}:/work" -w /work --entrypoint python myanmar-harp-backend:latest scripts/compare_string_motion.py "backend/uploads/$id.mp4" "backend/touch_events/best/${id}_right_decision_events.json" "backend/touch_events/best/${id}_strings_by_frame.jsonl" --body-roi 280 409 320 46
+```
+
+The example rectangle is for `saung_video_part005.mp4`. The script writes `comparison.png` and `comparison.json` to `outputs/string-motion/`. The plots show the Farnebäck vibration score and the centerline's signed displacement in pixels. Missing centerline readings indicate insufficient evidence in that frame. The saved Farnebäck labels are used for agreement counts. Use `--labels` with a CSV of manually verified `event_index,plucked_string` pairs to score accuracy. Use string ID `0` for a verified touch without a pluck and omit ambiguous events.
+
+Add `--include-phase --output outputs/string-motion/phase` to compare local phase and centerline on the same stabilized sections and contact windows. Render their selected strings in cyan and magenta with the comparison JSON.
+
+```powershell
+docker run --rm -v "${rootPath}:/work" -w /work --entrypoint python myanmar-harp-backend:latest scripts/annotate_string_motion_comparison.py "backend/uploads/$id.mp4" outputs/string-motion/phase/comparison.json "backend/touch_events/best/${id}_right_decision_events.json" "backend/touch_events/best/${id}_strings_by_frame.jsonl" outputs/string-motion/phase/centerline_vs_phase.mp4 --with-phase
+```
+
+For 1D template matching, use `--include-template` for the comparison and `--with-template` for the side-by-side video. Both trackers use the same stabilized samples and motion decision rules. To benchmark against known simulated plucks, stationary strings and held deflections, run `python scripts/benchmark_string_profiles.py outputs/string-motion/synthetic_benchmark.json` in the same backend environment.
+
+Use `--include-steger` and `--with-steger` to compare Steger ridge localization along the known string normal. Use `--challenger steger` with the synthetic benchmark. For footage with a moving camera, `--local-geometry` anchors both trackers to the registered string endpoints just before each touch, and `--body-roi-from FRAME X Y W H` changes the stabilization region from the specified frame onward.
 
 ## Vercel Deployment
 

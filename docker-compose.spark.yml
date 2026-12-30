@@ -9,6 +9,8 @@ services:
       - '${SPARK_YOLO_BIND_HOST:-127.0.0.1}:${SPARK_YOLO_PORT:-8010}:8010'
     environment:
       PYTHONUNBUFFERED: "1"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,graphics,video
+      SPARK_HAND_MODEL_PATH: ${SPARK_HAND_MODEL_PATH-/models/hand_landmarker.task}
       SPARK_YOLO_TOKEN: ${SPARK_YOLO_TOKEN:?Set SPARK_YOLO_TOKEN in .env.yolo.local}
     volumes:
       - type: bind

@@ -32,6 +32,10 @@ def remote_yolo_enabled() -> bool:
     return bool(os.getenv("SPARK_YOLO_URL", "").strip())
 
 
+def spark_hand_tracking_enabled() -> bool:
+    return os.getenv("SPARK_HAND_TRACKING", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _request(method: str, path: str, *, read_timeout: int = 120, headers: dict | None = None, **kwargs) -> dict:
     base_url = os.getenv("SPARK_YOLO_URL", "").strip().rstrip("/")
     token = os.getenv("SPARK_YOLO_TOKEN", "").strip()
@@ -96,6 +100,30 @@ def remote_yolo_transport(health: dict) -> str:
     return transport
 
 
+def remote_hand_model_id(health: dict, transport: str) -> str | None:
+    model_id = health.get("hand_model_id")
+    return model_id if transport == "video" and isinstance(model_id, str) and model_id else None
+
+
+def _read_hand_landmarks(hands: object) -> list[dict]:
+    if not isinstance(hands, list) or len(hands) > 2:
+        raise RemoteYoloError("Spark returned an invalid list of hands for a video frame.")
+    for hand in hands:
+        if not isinstance(hand, dict) or hand.get("label") not in ("left", "right", "unknown"):
+            raise RemoteYoloError("Spark returned invalid handedness data.")
+        score = hand.get("score")
+        points = hand.get("landmarks")
+        if not isinstance(score, (int, float)) or not 0 <= score <= 1:
+            raise RemoteYoloError("Spark returned an invalid hand confidence.")
+        if not isinstance(points, list) or len(points) != 21 or any(
+            not isinstance(point, list) or len(point) != 2
+            or any(not isinstance(value, (int, float)) or not -math.inf < value < math.inf for value in point)
+            for point in points
+        ):
+            raise RemoteYoloError("Spark returned invalid hand landmarks.")
+    return hands
+
+
 def _pose_result(frame, prediction: dict) -> Results:
     import numpy as np
     import torch
@@ -123,6 +151,8 @@ def _pose_result(frame, prediction: dict) -> Results:
 class RemoteYolo:
     def __init__(self, batch_size: int):
         health = read_remote_yolo_health()
+        transport = remote_yolo_transport(health)
+        self.hand_model_id = remote_hand_model_id(health, transport)
         self.runtime = {
             "provider": "remote",
             "requested_device": "spark",
@@ -130,7 +160,7 @@ class RemoteYolo:
             "cuda_available": True,
             "gpu_name": health.get("gpu_name"),
             "model_id": health["model_id"],
-            "transport": remote_yolo_transport(health),
+            "transport": transport,
             "half": False,
             "batch_size": min(batch_size, MAX_BATCH_SIZE),
             "remote_requests": 0,
@@ -173,32 +203,45 @@ class RemoteYolo:
         self.runtime["remote_inference_sec"] += inference_sec
         return predictions
 
-    def video_results(self, source: Path, capture, *, imgsz: int, conf: float, stride: int):
+    def video_results(self, source: Path, capture, *, imgsz: int, conf: float, stride: int, hands: bool = False):
         import cv2
 
         request_start = time.perf_counter()
         file_size = source.stat().st_size
         if file_size > MAX_VIDEO_BYTES:
             raise RemoteYoloError("The compressed video exceeds 512 MiB. Use the Spark frames transport for this clip.")
+        params = {
+            "container": source.suffix.lower().lstrip("."),
+            "imgsz": imgsz,
+            "conf": conf,
+            "batch_size": self.runtime["batch_size"],
+            "stride": stride,
+        }
+        if hands:
+            if self.hand_model_id is None:
+                raise RemoteYoloError("Spark GPU hand tracking is unavailable.")
+            params["hands"] = "true"
         with source.open("rb") as body:
             data = _request(
                 "POST",
                 VIDEO_ENDPOINT,
                 data=body,
                 headers={"Content-Type": "application/octet-stream"},
-                params={
-                    "container": source.suffix.lower().lstrip("."),
-                    "imgsz": imgsz,
-                    "conf": conf,
-                    "batch_size": self.runtime["batch_size"],
-                    "stride": stride,
-                },
+                params=params,
                 read_timeout=600,
             )
         self.runtime["remote_request_sec"] += time.perf_counter() - request_start
         self.runtime["remote_requests"] += 1
         self.runtime["remote_upload_bytes"] += file_size
         poses = self._read_predictions(data)
+        if hands:
+            if data.get("hand_model_id") != self.hand_model_id:
+                raise RemoteYoloError("Spark changed hand models during processing. Retry this upload.")
+            hand_time = data.get("hand_inference_sec")
+            if not isinstance(hand_time, (int, float)) or not 0 <= hand_time < math.inf:
+                raise RemoteYoloError("Spark returned an invalid hand inference time.")
+            self.runtime["hand_model_id"] = self.hand_model_id
+            self.runtime["hand_inference_sec"] = hand_time
         orientation = capture.get(cv2.CAP_PROP_ORIENTATION_META)
         if data.get("orientation_degrees") != orientation:
             raise RemoteYoloError("The Spark and Windows video rotations differ. Use the Spark frames transport for this clip.")
@@ -240,7 +283,11 @@ class RemoteYolo:
             pose = item.get("pose")
             if (pose is None) != (index % stride != 0):
                 raise RemoteYoloError(f"Spark YOLO did not return the expected pose result for frame {index}.")
-            yield frame, None if pose is None else _pose_result(frame, pose)
+            result = None if pose is None else _pose_result(frame, pose)
+            if hands:
+                yield frame, result, _read_hand_landmarks(item.get("hands"))
+            else:
+                yield frame, result
         if capture.read()[0]:
             raise RemoteYoloError("Spark returned fewer frames than Windows decoded. Use the Spark frames transport for this clip.")
         if len(poses) > 1 and last_local_time <= local_start:

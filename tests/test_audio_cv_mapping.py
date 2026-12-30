@@ -354,6 +354,47 @@ def test_audio_first_can_use_measured_tuning_without_a_tracked_hand(monkeypatch)
     assert ambiguous.decision_payload["events"][0]["audio"]["status"] == "string_unknown"
 
 
+def test_audio_first_keeps_estimates_on_the_timeline_without_exporting_notes(monkeypatch) -> None:
+    _patch_audio_detection(monkeypatch, f0_hz=110.0)
+    monkeypatch.setattr(decision, "find_audio_attack_times", lambda *args, **kwargs: [0.54, 0.75])
+    contact = _touch_event()
+    config = _config()
+    config["audio"].update(decision_mode="audio_first", estimate_unresolved_attacks=True)
+    audio = decision.run_audio_decision_for_right_events(
+        touch_events=[contact], fps=30.0, audio=np.zeros(16000, dtype=np.float32), sr=16000,
+        config=config, tuning_by_string={1: TuningEntry(string_id=1, frequency_hz=110.0, note_name="A2")},
+    )
+    first, estimated = audio.decision_payload["events"]
+    assert first["audio"]["status"] == "strike"
+    assert estimated["audio"]["status"] == "estimated_string"
+    assert estimated["audio"]["estimated_string_id"] == 1
+    assert estimated["audio"]["note_name"] is None
+    assert estimated["decision"]["struck_string_id"] is None
+    fused = fuse_audio_video_decisions(
+        touch_events=[contact], fps=30.0, config=config, video_decision_payload=None,
+        audio_decision_payload=audio.decision_payload,
+    )
+    assert len(fused.strike_payload["events"]) == 1
+    estimate = fused.decision_payload["events"][1]["fusion"]
+    assert estimate["status"] == "estimated_string"
+    assert estimate["estimated_string_id"] == 1
+    assert estimate["struck_string_id"] is None
+    assert estimate["timing"]["onset_time_sec"] == 0.75
+
+
+def test_estimate_uses_spectral_evidence_when_pitch_and_video_are_missing() -> None:
+    from src.audio.attack_estimate import estimate_attack_string
+
+    sr = 16000
+    args = dict(sr=sr, onset=0.05, next_attack=0.20, contacts=[], releases=[], motion=[],
+                supported_motion_ids=set(), video_strike_ids=set(), f0_hz=None, pitch_conf=None,
+                calibrated=False, tuning={1: TuningEntry(1, 110.0), 7: TuningEntry(7, 196.0)})
+    samples = np.sin(2 * np.pi * 196 * np.arange(sr) / sr)
+    estimate = estimate_attack_string(samples=samples, **args)
+    assert estimate["string_id"] == 7 and estimate["evidence"] == ["spectral peak"]
+    assert estimate_attack_string(samples=np.zeros(sr), **args) is None
+
+
 def test_one_video_vibration_only_supports_the_closest_audio_attack(monkeypatch) -> None:
     monkeypatch.setattr(decision, "find_audio_attack_times", lambda *args, **kwargs: [0.46, 0.54])
     monkeypatch.setattr(

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import AnimatedBackground from '@/components/AnimatedBackground';
 import SiteNav from '@/components/SiteNav';
 import VideoUploadZone from '@/components/VideoUploadZone';
@@ -22,6 +23,8 @@ interface PredictionResponse {
   predicted_video_url?: string | null;
   ksy_notes?: string[];
   frames_processed?: number;
+  hand_backend?: 'spark' | 'local' | 'hybrid' | 'disabled';
+  hand_inference_sec?: number | null;
   final_codec?: string;
   input_has_audio_track?: boolean;
   has_audio_track?: boolean;
@@ -140,6 +143,8 @@ interface AudioDecisionAudioPayload {
   f0_hz?: number | null;
   pitch_conf?: number | null;
   matched_string_id?: number | null;
+  estimated_string_id?: number | null;
+  string_estimate?: { evidence?: string[] };
   cents_error?: number | null;
   note_name?: string | null;
   target_frequency_hz?: number | null;
@@ -220,6 +225,8 @@ interface AlternatingOnOffSlotsPayload {
 interface PredictionDebugSummary {
   predictedVideoUrlRaw: string | null;
   framesProcessed: number | null;
+  handBackend: PredictionResponse['hand_backend'];
+  handInferenceSec: number | null;
   strikeResultsCount: number;
   rightDecisionEventsJsonPath: string | null;
   rightStrikeEventsJsonPath: string | null;
@@ -389,6 +396,11 @@ const Index = () => {
       framesProcessed:
         typeof payload.frames_processed === 'number' && Number.isFinite(payload.frames_processed)
           ? payload.frames_processed
+          : null,
+      handBackend: payload.hand_backend,
+      handInferenceSec:
+        typeof payload.hand_inference_sec === 'number' && Number.isFinite(payload.hand_inference_sec)
+          ? payload.hand_inference_sec
           : null,
       strikeResultsCount: Array.isArray(payload.strike_results) ? payload.strike_results.length : 0,
       rightDecisionEventsJsonPath:
@@ -615,8 +627,14 @@ const Index = () => {
     (event) => event.strategy === 'audio_onset_visual_release',
   ).length;
   const useAudioAttackTimeline = predictionDebugSummary?.audioAttackTimeline === true;
+  const estimatedAttacks = audioDecisionEvents.filter(
+    (event) => event.audio?.status === 'estimated_string' && typeof event.audio.estimated_string_id === 'number'
+      && typeof event.audio.onset_time_sec === 'number',
+  );
   const unknownAttacks = audioDecisionEvents.filter(
-    (event) => event.audio?.status === 'string_unknown' && typeof event.audio.onset_time_sec === 'number',
+    (event) => (event.audio?.status === 'string_unknown'
+      || (event.audio?.status === 'estimated_string' && typeof event.audio.estimated_string_id !== 'number'))
+      && typeof event.audio.onset_time_sec === 'number',
   );
   const usingAvStrikeTimeline = useAudioAttackTimeline || sortedAvStrikeEvents.length > 0;
   const timelineEvents: TimelineEventPayload[] =
@@ -644,18 +662,18 @@ const Index = () => {
               : null,
           strategy:
             typeof event.strategy === 'string' && event.strategy.trim().length > 0 ? event.strategy : null,
-        })), ...unknownAttacks.map((event): TimelineEventPayload => ({
+        })), ...[...estimatedAttacks, ...unknownAttacks].map((event): TimelineEventPayload => ({
           source: 'av',
           event_time: event.audio!.onset_time_sec!,
           finger_type: String(event.touch?.finger_type || '-'),
           touched_id: event.touch?.touched_string_id ?? null,
-          struck_id: null,
-          label: 'string_unknown',
+          struck_id: event.audio?.estimated_string_id ?? null,
+          label: event.audio?.estimated_string_id != null ? 'estimated_string' : 'string_unknown',
           peak: null,
           candidate_score: null,
           confidence: null,
           confidence_label: null,
-          strategy: null,
+          strategy: event.audio?.string_estimate?.evidence?.join(', ') ?? null,
         }))].sort((a, b) => a.event_time - b.event_time)
       : vibrationEvents.map((event) => ({
           source: 'vibration',
@@ -865,8 +883,13 @@ const Index = () => {
                   Upload a performance clip and the app will prepare the annotated video, note events, and review timeline.
                 </p>
               </div>
-              <div className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-white/55">
-                Supported: MP4, MOV, WEBM
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-white/55">
+                  Supported: MP4, MOV, WEBM
+                </span>
+                <Link to="/ground-truth" className="rounded-lg border border-cyan-300/25 px-3 py-2 text-xs font-medium text-cyan-200 hover:bg-cyan-300/10">
+                  Label ground truth
+                </Link>
               </div>
             </div>
 
@@ -1043,6 +1066,21 @@ const Index = () => {
                 <p className="text-xs text-muted-foreground">
                   Annotated output generated with `harp_pose_v11m_prepped/weights/best.pt`
                 </p>
+                {predictionDebugSummary?.handBackend && (
+                  <p className="text-xs text-muted-foreground">
+                    {predictionDebugSummary.handBackend === 'spark' && 'Hand tracking on DGX Spark GPU'}
+                    {predictionDebugSummary.handBackend === 'hybrid' && 'Hand tracking on DGX Spark GPU and local CPU'}
+                    {predictionDebugSummary.handBackend === 'local' && (
+                      predictionDebugSummary.handInferenceSec === null
+                        ? 'Hand tracking on local CPU'
+                        : 'Hand tracking on local CPU (Spark fallback)'
+                    )}
+                    {predictionDebugSummary.handBackend === 'disabled' && 'Hand tracking disabled'}
+                    {predictionDebugSummary.handInferenceSec !== null && (
+                      ` · Spark hand inference ${predictionDebugSummary.handInferenceSec.toFixed(1)} s`
+                    )}
+                  </p>
+                )}
               </div>
 
               <div className="relative">
@@ -1100,7 +1138,7 @@ const Index = () => {
                   <div className="mb-2 flex items-center justify-between gap-3">
                     <p className="text-xs font-medium text-foreground/90">
                       {useAudioAttackTimeline
-                        ? `Audio attack timeline (${sortedAvStrikeEvents.length} assigned, ${unknownAttacks.length} string unknown)`
+                        ? `Audio attack timeline (${sortedAvStrikeEvents.length} assigned, ${estimatedAttacks.length} estimated${unknownAttacks.length ? `, ${unknownAttacks.length} unresolved` : ''})`
                         : `${usingAvStrikeTimeline ? 'AV Strike Timeline' : 'Vibration Timeline'} (${timelineEvents.length} event${timelineEvents.length === 1 ? '' : 's'})`}
                     </p>
                     <p className="text-[11px] text-muted-foreground">
@@ -1126,18 +1164,19 @@ const Index = () => {
                       const t = Number(event.event_time) || 0;
                       const label = String(event.label ?? '').toLowerCase();
                       const isStrike = label === 'strike';
+                      const isEstimate = label === 'estimated_string';
                       const isActive = activeEventIndex === index;
                       const leftPct = timelineDuration > 0 ? clamp01(t / timelineDuration) * 100 : 0;
                       return (
                         <button
                           key={`${t}-${event.struck_id ?? event.touched_id ?? index}-${index}`}
                           type="button"
-                          aria-label={`Jump to event at ${formatSeconds(t)}`}
-                          title={`${formatSeconds(t)} | ${label === 'string_unknown' ? 'String unknown' : `string s${event.struck_id ?? '?'}`}`}
+                          aria-label={`Jump to event at ${formatSeconds(t)}${isEstimate ? `, estimated string ${event.struck_id}` : ''}`}
+                          title={`${formatSeconds(t)} | ${label === 'string_unknown' ? 'Unresolved attack' : `${isEstimate ? 'Estimated string' : 'String'} s${event.struck_id ?? '?'}`}`}
                           className={`absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border transition-all ${
                             isStrike
                               ? 'border-emerald-300 bg-emerald-400/80'
-                              : 'border-amber-300 bg-amber-400/75'
+                              : isEstimate ? 'border-amber-300 bg-amber-400/75' : 'border-slate-400 bg-slate-600'
                           } ${isActive ? 'scale-125 ring-2 ring-white/70' : 'hover:scale-110'}`}
                           style={{ left: `${leftPct}%` }}
                           onClick={() => {
@@ -1155,10 +1194,11 @@ const Index = () => {
                   </div>
 
                   <div className="mt-3 max-h-40 space-y-2 overflow-y-auto pr-1">
-                    {timelineEvents.slice(0, 120).map((event, index) => {
+                    {timelineEvents.map((event, index) => {
                       const label = String(event.label ?? '').toLowerCase();
                       const isActive = activeEventIndex === index;
                       const isStrike = label === 'strike';
+                      const isEstimate = label === 'estimated_string';
                       return (
                         <button
                           key={`row-${index}-${event.event_time ?? index}`}
@@ -1178,14 +1218,16 @@ const Index = () => {
                           }`}
                         >
                           <span className="flex items-center gap-2">
-                            <span className={`h-2 w-2 rounded-full ${isStrike ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                            <span className={`h-2 w-2 rounded-full ${isStrike ? 'bg-emerald-400' : isEstimate ? 'bg-amber-400' : 'bg-slate-500'}`} />
                             <span className="font-medium">{formatSeconds(Number(event.event_time) || 0)}</span>
                             <span className="text-muted-foreground">
-                              {event.struck_id == null ? 'String unknown' : `String s${event.struck_id}`}
+                              {event.struck_id == null ? 'Unresolved attack' : `${isEstimate ? 'Estimated string' : 'String'} s${event.struck_id}`}
                             </span>
                           </span>
                           <span className="text-muted-foreground">
-                            {label === 'string_unknown' ? 'Unassigned attack' : event.source === 'av'
+                            {label === 'string_unknown' ? 'Unassigned attack' : isEstimate
+                              ? event.strategy || 'Estimated from weak evidence'
+                              : event.source === 'av'
                               ? `${label || 'unknown'} | conf ${Number(event.confidence ?? 0).toFixed(2)}${event.confidence_label ? ` (${event.confidence_label})` : ''}`
                               : `${label || 'unknown'} | z ${Number(event.peak ?? 0).toFixed(1)}`}
                           </span>
@@ -1549,6 +1591,7 @@ const Index = () => {
                       const touchTime = Number((useAudioAttackTimeline ? event.audio?.onset_time_sec : null) ?? event.touch?.timestamp_sec ?? event.audio?.touch_time_sec ?? 0) || 0;
                       const status = String(event.audio?.status ?? 'unknown').toLowerCase();
                       const isStrike = status === 'strike';
+                      const estimatedStringId = event.audio?.estimated_string_id;
                       const isNearTime = Math.abs(touchTime - currentVideoTime) <= EVENT_ACTIVE_WINDOW_SEC;
                       const touchedStringId = event.touch?.touched_string_id ?? null;
                       const decidedStringId = event.decision?.struck_string_id ?? event.audio?.matched_string_id ?? null;
@@ -1588,11 +1631,12 @@ const Index = () => {
                             <span className={`h-2 w-2 rounded-full ${isStrike ? 'bg-emerald-400' : 'bg-amber-400'}`} />
                             <span className="font-medium">{formatSeconds(touchTime)}</span>
                             <span className="text-muted-foreground truncate">
-                              touch s{touchedStringId ?? '?'} {'->'} audio {isStrike ? `s${decidedStringId ?? '?'}` : 'no strike'}
+                              touch s{touchedStringId ?? '?'} {'->'} audio {isStrike ? `s${decidedStringId ?? '?'}`
+                                : estimatedStringId != null ? `estimated s${estimatedStringId}` : 'no strike'}
                               {noteName ? ` | ${noteName}` : ''}
                             </span>
                             <span className={`rounded-full border px-2 py-0.5 ${badgeClass}`}>
-                              {status}
+                              {status === 'estimated_string' ? 'estimate' : status}
                             </span>
                           </span>
                           <span className="text-muted-foreground">

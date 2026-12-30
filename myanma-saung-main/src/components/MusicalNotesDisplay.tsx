@@ -113,7 +113,7 @@ const MusicalNotesDisplay = ({ isVisible, alternatingSlots }: MusicalNotesDispla
   return (
     <div className="w-full max-w-6xl mx-auto animate-fade-in">
       {/* Generated Notes */}
-      <div className="glass-strong relative overflow-hidden rounded-2xl p-4 sm:p-5">
+      <div className="glass-strong overflow-hidden rounded-2xl p-4 sm:p-5">
         <div className="mb-6 flex items-center gap-3">
           <div className="flex items-center gap-3">
             <div
@@ -133,14 +133,6 @@ const MusicalNotesDisplay = ({ isVisible, alternatingSlots }: MusicalNotesDispla
 
         {notePairs.length > 0 ? (
           <>
-            <div
-              aria-label="Generated Notes is a work in progress"
-              className="pointer-events-none absolute left-1/2 top-[58%] z-20 w-[calc(100%-1rem)] -translate-x-1/2 -translate-y-1/2 rotate-[-16deg] select-none text-center"
-            >
-              <span className="inline-block max-w-full border-4 border-yellow-300/30 bg-yellow-300/[0.04] px-6 py-3 text-4xl font-bold uppercase text-yellow-300/20 sm:px-10 sm:py-4 sm:text-7xl lg:text-8xl">
-                Work in progress
-              </span>
-            </div>
             <div className="mb-3 flex items-center justify-between gap-3 text-xs text-muted-foreground">
               <span>Each card = one on/off beat pair</span>
               <span>Dot on number = left hand involved in that slot</span>

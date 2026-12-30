@@ -528,6 +528,7 @@ def detect_and_draw_hand_landmarks(
     draw_labels: bool = False,
     tracking_state: dict | None = None,
     harp_roi: tuple[int, int, int, int] | None = None,
+    remote_hands: list[dict] | None = None,
 ) -> tuple[int, int, int, list[dict]]:
     frame_h, frame_w = source_frame.shape[:2]
     if tracking_state is None:
@@ -539,7 +540,29 @@ def detect_and_draw_hand_landmarks(
     hand_candidates: list[dict] = []
     used_split_harp_rois = False
 
-    if (
+    if remote_hands is not None:
+        for hand in remote_hands:
+            points = {
+                index: safe_point(
+                    int(max(0.0, min(1.0, x)) * frame_w),
+                    int(max(0.0, min(1.0, y)) * frame_h),
+                    frame_w,
+                    frame_h,
+                )
+                for index, (x, y) in enumerate(hand["landmarks"])
+            }
+            xs, ys = zip(*points.values())
+            x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+            hand_candidates.append({
+                "landmark_points": points,
+                "bbox": (x0, y0, x1, y1),
+                "center": (0.5 * (x0 + x1), 0.5 * (y0 + y1)),
+                "mp_label": hand["label"],
+                "mp_score": hand["score"],
+            })
+            if hand["label"] in ("left", "right"):
+                hand_candidates[-1]["assigned_label"] = hand["label"]
+    elif (
         HARP_HAND_SPLIT_ROI_ENABLED
         and harp_roi is not None
         and hands_detector_left is not None
@@ -613,7 +636,7 @@ def detect_and_draw_hand_landmarks(
                 if len(hand_candidates) >= 2:
                     break
 
-    if not used_split_harp_rois:
+    else:
         hand_candidates = run_hand_detector_on_region(
             source_frame=source_frame,
             hands_detector=hands_detector,
@@ -621,7 +644,7 @@ def detect_and_draw_hand_landmarks(
             roi=harp_roi,
         )
 
-    if (not used_split_harp_rois) and HAND_ROI_FALLBACK_ENABLED and len(hand_candidates) < 2:
+    if remote_hands is None and not used_split_harp_rois and HAND_ROI_FALLBACK_ENABLED and len(hand_candidates) < 2:
         if harp_roi is None:
             roi_x0, roi_y0, roi_x1, roi_y1 = 0, 0, frame_w, frame_h
         else:
@@ -821,14 +844,21 @@ def hand_tracking_worker_loop(
         "left_center": None,
         "right_center": None,
     }
+    last_cpu_frame = None
     try:
         while True:
             item = input_queue.get()
             if item is None:
                 break
 
-            frame_idx, source_frame, annotated_frame, harp_roi = item
+            frame_idx, source_frame, annotated_frame, harp_roi, remote_hands = item
             try:
+                if remote_hands is None:
+                    if last_cpu_frame is not None and frame_idx != last_cpu_frame + 1:
+                        hands_detector.reset()
+                        hands_detector_left.reset()
+                        hands_detector_right.reset()
+                    last_cpu_frame = frame_idx
                 hands_detected, landmarks_drawn, fingertips_drawn, fingertip_points = detect_and_draw_hand_landmarks(
                     source_frame=source_frame,
                     draw_frame=annotated_frame,
@@ -839,6 +869,7 @@ def hand_tracking_worker_loop(
                     draw_labels=draw_labels,
                     tracking_state=tracking_state,
                     harp_roi=harp_roi,
+                    remote_hands=remote_hands,
                 )
                 output_queue.put(
                     (
@@ -1664,15 +1695,13 @@ def run_video_predict(
     right_hand_min_tracking_confidence: float = 0.4,
     draw_hand_labels: bool = False,
     hand_pipeline_enabled: bool | None = None,
+    prefer_spark_hands: bool = False,
 ):
     started_total = time.perf_counter()
     use_spark = remote_yolo_enabled()
     if not use_spark and not model_path.exists():
         print(f"[SKIP] {tag}: missing {model_path}")
         raise FileNotFoundError(f"Missing model: {model_path}")
-
-    if enable_hand_tracking and mp is None:
-        raise RuntimeError("Missing dependency: mediapipe. Install with: pip install mediapipe")
 
     if hand_model_complexity not in (0, 1):
         print(
@@ -1712,6 +1741,9 @@ def run_video_predict(
         yolo_runtime = model.runtime
     else:
         model, yolo_runtime = _load_yolo_model(model_path)
+    use_remote_hands = bool(use_spark and prefer_spark_hands and enable_hand_tracking and model.hand_model_id)
+    if enable_hand_tracking and not use_remote_hands and mp is None:
+        raise RuntimeError("Missing dependency: mediapipe. Install with: pip install mediapipe")
     yolo_kwargs = _yolo_predict_kwargs(yolo_runtime)
     _log_yolo_runtime(yolo_runtime)
 
@@ -1751,6 +1783,8 @@ def run_video_predict(
     hand_frames_detected = 0
     hand_landmarks_drawn = 0
     hand_fingertips_drawn = 0
+    spark_hand_frames = 0
+    local_hand_frames = 0
     touch_events: list[dict] = []
     string_endpoint_samples: dict[int, list[tuple[float, float, float, float]]] = {}
     touch_states_by_fingertip: dict[tuple[str, str], dict] = {}
@@ -1779,8 +1813,11 @@ def run_video_predict(
     last_yolo_result = None
     last_frame_strings: list[tuple[int, tuple[float, float], tuple[float, float]]] = []
     last_harp_roi: tuple[int, int, int, int] | None = None
+    last_sync_cpu_frame = None
 
-    if enable_hand_tracking and use_hand_pipeline:
+    if use_remote_hands:
+        print("[INFO] Spark hand tracking uses local cropped tracking for incomplete hand pairs when available.")
+    if enable_hand_tracking and mp is not None and use_hand_pipeline:
         hand_input_queue = Queue(maxsize=HAND_PIPELINE_QUEUE_SIZE)
         hand_output_queue = Queue(maxsize=HAND_PIPELINE_QUEUE_SIZE)
         hand_worker_thread = Thread(
@@ -1803,7 +1840,7 @@ def run_video_predict(
         )
         hand_worker_thread.start()
         print("[INFO] Hand tracking pipeline enabled (YOLO GPU + MediaPipe worker thread).")
-    elif enable_hand_tracking:
+    elif enable_hand_tracking and mp is not None:
         hands_detector_sync = mp.solutions.hands.Hands(
             static_image_mode=False,
             max_num_hands=hand_max_hands,
@@ -2053,9 +2090,15 @@ def run_video_predict(
                 started_remux = time.perf_counter()
                 video_only = _copy_video_track(video_path, Path(directory))
                 yolo_runtime["remote_remux_sec"] = time.perf_counter() - started_remux
-                yield from model.video_results(
-                    video_only, cap, imgsz=IMGSZ, conf=DET_CONF, stride=string_infer_every_n
+                spark_frames = model.video_results(
+                    video_only, cap, imgsz=IMGSZ, conf=DET_CONF,
+                    stride=string_infer_every_n, hands=use_remote_hands,
                 )
+                if use_remote_hands:
+                    yield from spark_frames
+                else:
+                    for frame, pose in spark_frames:
+                        yield frame, pose, None
             return
         batch_size = int(yolo_runtime.get("batch_size", 1) or 1)
         batching_enabled = batch_size > 1 and string_infer_every_n == 1
@@ -2067,7 +2110,7 @@ def run_video_predict(
                 ok, single_frame = cap.read()
                 if not ok:
                     return
-                yield single_frame, None
+                yield single_frame, None, None
                 continue
 
             frames: list[np.ndarray] = []
@@ -2095,14 +2138,14 @@ def run_video_predict(
                 batching_enabled = False
                 yolo_runtime["batch_size"] = 1
                 for batch_frame in frames:
-                    yield batch_frame, None
+                    yield batch_frame, None, None
                 continue
 
             for batch_frame, batch_result in zip(frames, batch_results):
-                yield batch_frame, batch_result
+                yield batch_frame, batch_result, None
 
     try:
-        for frame, precomputed_yolo_result in iter_video_frames_with_batched_yolo():
+        for frame, precomputed_yolo_result, remote_hands in iter_video_frames_with_batched_yolo():
             if stop_requested:
                 break
 
@@ -2154,9 +2197,18 @@ def run_video_predict(
                 draw_harp_annotation=False,
             )
 
+            # The full-frame model can track one hand while missing the far hand over the strings.
+            # Keep the split-ROI tracker for frames without a distinct left and right hand.
+            if remote_hands is not None and mp is not None and {hand["label"] for hand in remote_hands} != {"left", "right"}:
+                remote_hands = None
+            if remote_hands is not None:
+                spark_hand_frames += 1
+            elif enable_hand_tracking:
+                local_hand_frames += 1
+
             if hand_worker_thread is not None:
                 pending_strings_by_idx[produced_frames] = frame_strings
-                hand_input_queue.put((produced_frames, frame.copy(), annotated, harp_roi))
+                hand_input_queue.put((produced_frames, frame.copy(), annotated, harp_roi, remote_hands))
                 produced_frames += 1
 
                 while True:
@@ -2196,7 +2248,13 @@ def run_video_predict(
                     raise RuntimeError(f"Hand tracking worker failed: {hand_worker_error}") from hand_worker_error
             else:
                 fingertip_points = []
-                if hands_detector_sync is not None:
+                if hands_detector_sync is not None or remote_hands is not None:
+                    if remote_hands is None:
+                        if last_sync_cpu_frame is not None and input_frame_idx != last_sync_cpu_frame + 1:
+                            hands_detector_sync.reset()
+                            hands_detector_sync_left.reset()
+                            hands_detector_sync_right.reset()
+                        last_sync_cpu_frame = input_frame_idx
                     hands_detected, landmarks_drawn, fingertips_drawn, fingertip_points = detect_and_draw_hand_landmarks(
                         source_frame=frame,
                         draw_frame=annotated,
@@ -2207,6 +2265,7 @@ def run_video_predict(
                         draw_labels=draw_hand_labels,
                         tracking_state=sync_tracking_state,
                         harp_roi=harp_roi,
+                        remote_hands=remote_hands,
                     )
                     if hands_detected > 0:
                         hand_frames_detected += 1
@@ -2366,6 +2425,12 @@ def run_video_predict(
         )
 
     total_elapsed_sec = round(float(time.perf_counter() - started_total), 3)
+    hand_backend = "disabled"
+    if spark_hand_frames:
+        hand_backend = "hybrid" if local_hand_frames else "spark"
+    elif local_hand_frames:
+        hand_backend = "local"
+
     return {
         "out_video_path": out_video_path,
         "frames_processed": frame_count,
@@ -2379,7 +2444,11 @@ def run_video_predict(
         "has_audio_track": has_audio_track,
         "yolo_runtime": dict(yolo_runtime),
         "hand_tracking_enabled": enable_hand_tracking,
-        "hand_pipeline_enabled": enable_hand_tracking and use_hand_pipeline,
+        "hand_pipeline_enabled": hand_worker_thread is not None,
+        "hand_backend": hand_backend,
+        "spark_hand_frames": spark_hand_frames,
+        "local_hand_frames": local_hand_frames,
+        "hand_inference_sec": yolo_runtime.get("hand_inference_sec"),
         "string_infer_every_n": int(string_infer_every_n),
         "string_inference_frames": int(string_inference_frames),
         "hand_frames_detected": hand_frames_detected,

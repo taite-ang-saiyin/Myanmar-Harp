@@ -64,6 +64,7 @@ video_vibration:
 audio:
   enabled: true
   decision_mode: audio_first
+  estimate_unresolved_attacks: true
   attack_video_window_sec: 0.08
   attack_contact_lookback_sec: 0.18
   attack_release_window_sec: 0.08

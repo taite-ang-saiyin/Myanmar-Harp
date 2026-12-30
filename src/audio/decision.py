@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 
+from src.audio.attack_estimate import estimate_attack_string
 from src.audio.onset import detect_onset_in_window, find_audio_attack_times, find_duplicate_plucks, prepare_onset_strength
 from src.audio.pitch import PitchEstimateResult, estimate_pitch_with_fallbacks
 from src.audio.tuning import TuningEntry, load_tuning_table, match_f0_to_tuning, select_candidate_string_ids
@@ -358,6 +359,7 @@ def _decide_audio_attacks(
     fusion_cfg = config.get("fusion") or {}
     thresholds = fusion_cfg.get("confidence_thresholds") or {}
     use_video = str(fusion_cfg.get("mode", "av_fuse")).lower() != "audio_only"
+    estimate_unresolved = bool(audio_cfg.get("estimate_unresolved_attacks", False))
     radius = max(0, int(audio_cfg.get("candidate_radius_default", 2)))
     close_radius = max(0, int(audio_cfg.get("candidate_radius_close_contact", 1)))
     close_distance = float(audio_cfg.get("contact_dist_px_thr", 8))
@@ -384,6 +386,20 @@ def _decide_audio_attacks(
             contacts.append((t, {**event, "timestamp_sec": t}))
     contacts.sort(key=lambda item: item[0])
     contact_times = [t for t, _ in contacts]
+    estimate_contacts = []
+    if use_video and estimate_unresolved:
+        for event in touch_events:
+            if not isinstance(event, dict):
+                continue
+            ts = frame_times.get(_touch_frame_index(event, fps), _touch_time_sec(event))
+            sid = _int_or_none(event.get("touched_string_id", event.get("string_id")))
+            if ts is None or not np.isfinite(ts) or sid is None or sid <= 0:
+                continue
+            confidence = _float_or_none(event.get("touch_conf"))
+            strength = float(np.clip(confidence, 0, 1)) if confidence is not None and np.isfinite(confidence) else 0.5
+            estimate_contacts.append((ts, sid, strength if _is_right_hand(event) else strength * 0.8))
+    estimate_contacts.sort()
+    estimate_contact_times = [ts for ts, _, _ in estimate_contacts]
     motion_by_attack: dict[int, list[tuple[float, int, dict[str, Any]]]] = defaultdict(list)
     for event in video_decisions if use_video and attacks else ():
         debug = event.get("decision_debug") or {}
@@ -535,6 +551,24 @@ def _decide_audio_attacks(
                 f0_hz=hz if usable_pitch else None, pitch_conf=pitch_conf,
                 candidate_strings=candidate_ids, debug=diagnostic,
             )
+            if estimate_unresolved:
+                first = max(onset - 0.25, (attacks[index - 1] + onset) / 2) if index else onset - 0.25
+                last = min(onset + 0.08, (onset + next_attack) / 2)
+                lo = bisect_left(estimate_contact_times, first)
+                hi = bisect_right(estimate_contact_times, last)
+                estimate = estimate_attack_string(
+                    samples=samples, sr=sr, onset=onset, next_attack=next_attack,
+                    contacts=estimate_contacts[lo:hi], releases=releases, motion=raw_motion,
+                    supported_motion_ids={peak.string_id for peak in supported_motion},
+                    video_strike_ids={candidate_id for _, candidate_id, _ in vibrations},
+                    tuning=tuning, calibrated=calibrated, f0_hz=hz, pitch_conf=pitch_conf,
+                )
+                if estimate is not None:
+                    row["audio"].update(
+                        status="estimated_string", estimated_string_id=estimate["string_id"],
+                        string_estimate=estimate,
+                    )
+                    row["decision"].update(estimated_string_id=estimate["string_id"], reject_reason="provisional_estimate")
         else:
             entry = tuning.get(sid)
             # With an unmeasured tuning table, a pitch label is only a hypothesis.

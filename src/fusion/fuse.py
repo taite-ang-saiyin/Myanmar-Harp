@@ -132,6 +132,7 @@ def _audio_summary(a: dict[str, Any] | None, thresholds: dict[str, Any]) -> dict
             str(audio_part.get("recognition_source")) if audio_part.get("recognition_source") else None
         ),
         "matched_string_id": _int_or_none(audio_part.get("matched_string_id")),
+        "estimated_string_id": _int_or_none(audio_part.get("estimated_string_id")),
         "touch_frame_index": _int_or_none(touch.get("frame_index")),
         "raw": {
             "audio": audio_part,
@@ -485,6 +486,9 @@ def fuse_audio_video_decisions(
         )
         if audio_attack_timeline and audio.get("status") == "string_unknown":
             fusion.update(status="string_unknown", strategy="audio_onset")
+        elif audio_attack_timeline and audio.get("status") == "estimated_string" and mode != "video_only":
+            fusion.update(status="estimated_string", strategy="audio_onset_string_estimate",
+                          struck_string_id=None, estimated_string_id=audio.get("estimated_string_id"))
         elif audio_attack_timeline and str(audio.get("recognition_source") or "").startswith("visual_release"):
             fusion["strategy"] = "audio_onset_visual_release"
         elif audio_attack_timeline and audio.get("recognition_source") == "audio_onset_fresh_vibration":

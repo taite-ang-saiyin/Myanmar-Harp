@@ -1,7 +1,9 @@
 """Container entry point for YOLO pose inference on the DGX Spark."""
 
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 import hashlib
+import logging
+import math
 import os
 from pathlib import Path
 import secrets
@@ -33,6 +35,57 @@ from backend.remote_yolo import (
 )
 
 DEVICE = "cuda:0"
+logger = logging.getLogger(__name__)
+
+
+def _hand_landmarker_factory():
+    configured_path = os.getenv("SPARK_HAND_MODEL_PATH", "").strip()
+    if not configured_path:
+        return None, None
+
+    try:
+        import mediapipe as mp
+
+        model_path = Path(configured_path)
+        with model_path.open("rb") as model:
+            digest = hashlib.file_digest(model, "sha256").hexdigest()
+        vision = mp.tasks.vision
+        options = vision.HandLandmarkerOptions(
+            base_options=mp.tasks.BaseOptions(
+                model_asset_path=str(model_path), delegate=mp.tasks.BaseOptions.Delegate.GPU
+            ),
+            running_mode=vision.RunningMode.VIDEO,
+            num_hands=2,
+        )
+
+        def make_landmarker():
+            return vision.HandLandmarker.create_from_options(options)
+
+        with make_landmarker() as tracker:
+            _predict_hands(tracker, np.zeros((224, 224, 3), dtype=np.uint8), 0)
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        logger.warning("Spark GPU hand tracking unavailable. The client can use local hand tracking. %s", exc)
+        return None, None
+
+    identity = f"hand-landmarker/video/v1:{mp.__version__}:{digest}"
+    return make_landmarker, hashlib.sha256(identity.encode()).hexdigest()
+
+
+def _predict_hands(tracker, frame, timestamp_ms: int) -> list[dict]:
+    import mediapipe as mp
+
+    image = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+    result = tracker.detect_for_video(image, timestamp_ms)
+    hands = []
+    for index, points in enumerate(result.hand_landmarks):
+        categories = result.handedness[index] if index < len(result.handedness) else []
+        category = categories[0] if categories else None
+        hands.append({
+            "landmarks": [[point.x, point.y] for point in points],
+            "label": (category.category_name or "unknown").lower() if category else "unknown",
+            "score": category.score if category else 0.0,
+        })
+    return hands
 
 
 def _load_worker():
@@ -57,6 +110,7 @@ async def lifespan(app: FastAPI):
     app.state.authorization = f"Bearer {token}".encode()
     app.state.model, app.state.model_id, app.state.gpu_name = _load_worker()
     app.state.inference_lock = Lock()
+    app.state.make_hand_landmarker, app.state.hand_model_id = await run_in_threadpool(_hand_landmarker_factory)
     yield
 
 
@@ -80,6 +134,7 @@ def health(request: Request):
         "gpu_name": request.app.state.gpu_name,
         "max_batch_size": MAX_BATCH_SIZE,
         "video_upload": True,
+        "hand_model_id": request.app.state.hand_model_id,
     }
 
 
@@ -137,11 +192,19 @@ async def predict(
     return await run_in_threadpool(_infer, request.app.state, images, imgsz, conf)
 
 
-def _infer_video(state, video_path: Path, imgsz: int, conf: float, batch_size: int, stride: int) -> dict:
+def _infer_video(state, video_path: Path, imgsz: int, conf: float, batch_size: int, stride: int, hands=False) -> dict:
     capture = cv2.VideoCapture(str(video_path), cv2.CAP_FFMPEG)
-    try:
+    with ExitStack() as resources:
+        resources.callback(capture.release)
         if not capture.isOpened():
             raise HTTPException(status_code=422, detail="Spark could not open the compressed video.")
+        hand_tracker = None
+        if hands:
+            if state.make_hand_landmarker is None:
+                raise HTTPException(status_code=422, detail="Spark GPU hand tracking is unavailable.")
+            hand_tracker = resources.enter_context(state.make_hand_landmarker())
+        hand_inference_sec = 0.0
+        last_hand_timestamp = -1
         orientation = capture.get(cv2.CAP_PROP_ORIENTATION_META)
         decoded = []
         frames = []
@@ -169,6 +232,12 @@ def _infer_video(state, video_path: Path, imgsz: int, conf: float, batch_size: i
                 raise HTTPException(status_code=413, detail="A frame exceeds the Spark YOLO pixel limit.")
             index = len(decoded)
             decoded.append({"frame_index": index, "timestamp_ms": timestamp_ms, "size": [width, height], "pose": None})
+            if hand_tracker is not None:
+                hand_started = time.perf_counter()
+                timestamp = round(timestamp_ms) if math.isfinite(timestamp_ms) else last_hand_timestamp + 1
+                last_hand_timestamp = max(last_hand_timestamp + 1, timestamp)
+                decoded[index]["hands"] = _predict_hands(hand_tracker, frame, last_hand_timestamp)
+                hand_inference_sec += time.perf_counter() - hand_started
             if index % stride == 0:
                 frames.append(frame)
                 indices.append(index)
@@ -184,9 +253,9 @@ def _infer_video(state, video_path: Path, imgsz: int, conf: float, batch_size: i
             "orientation_degrees": orientation,
             "decode_sec": decode_sec,
             "inference_sec": inference_sec,
+            "hand_model_id": state.hand_model_id if hand_tracker is not None else None,
+            "hand_inference_sec": hand_inference_sec if hand_tracker is not None else None,
         }
-    finally:
-        capture.release()
 
 
 @app.post(VIDEO_ENDPOINT)
@@ -197,6 +266,7 @@ async def predict_video(
     conf: Annotated[float, Query(ge=0, le=1)],
     batch_size: Annotated[int, Query(ge=1, le=MAX_BATCH_SIZE)],
     stride: Annotated[int, Query(ge=1)] = 1,
+    hands: bool = False,
 ):
     _require_token(request)
     suffix = f".{container}"
@@ -213,4 +283,4 @@ async def predict_video(
                 await output.write(chunk)
         if size == 0:
             raise HTTPException(status_code=422, detail="The Spark video upload is empty.")
-        return await run_in_threadpool(_infer_video, request.app.state, video, imgsz, conf, batch_size, stride)
+        return await run_in_threadpool(_infer_video, request.app.state, video, imgsz, conf, batch_size, stride, hands)
