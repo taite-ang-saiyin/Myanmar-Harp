@@ -65,10 +65,10 @@
   align-items: center;
   gap: .85rem;
   color: var(--brass);
-  font-size: .72rem;
+  font-size: .75rem;
   line-height: 1.4;
-  letter-spacing: .18em;
-  font-weight: 700;
+  letter-spacing: .155em;
+  font-weight: 675;
   text-transform: uppercase;
 }
 
@@ -76,10 +76,10 @@
 
 .hero h1 {
   margin: clamp(1.65rem, 3.7vh, 2.75rem) 0 0 -.035em;
-  font-weight: 455;
-  font-size: clamp(3.875rem, min(7.35vw, 13.4vh), 8.25rem);
-  line-height: .975;
-  letter-spacing: -.047em;
+  font-weight: 475;
+  font-size: clamp(3.875rem, min(7.2vw, 13.2vh), 8.25rem);
+  line-height: 1;
+  letter-spacing: -.035em;
 }
 
 .hero h1 em {
@@ -88,8 +88,8 @@
   position: relative;
   padding-right: .09em;
   color: #944628;
-  letter-spacing: -.044em;
-  font-weight: 400;
+  letter-spacing: -.029em;
+  font-weight: 415;
 }
 
 /* An engraved sweep under the italic, drawn with two offset hairlines. */
@@ -119,8 +119,8 @@
   max-width: min(35vw, 28rem);
   color: #453629;
   font-size: clamp(1.025rem, 1.28vw, 1.25rem);
-  font-weight: 420;
-  line-height: 1.58;
+  font-weight: 410;
+  line-height: 1.62;
   text-wrap: pretty;
 }
 
@@ -214,9 +214,9 @@
     margin: 0;
   }
   .hero-kicker, .hero-actions { justify-content: center; }
-  .hero-kicker { font-size: .66rem; letter-spacing: .16em; gap: .65rem; }
+  .hero-kicker { font-size: .7rem; letter-spacing: .14em; gap: .65rem; }
   .hero-kicker svg { width: 1.75rem; }
-  .hero h1 { margin: 1.25rem 0 0; font-size: min(12.9vw, 5.25rem); }
+  .hero h1 { margin: 1.25rem 0 0; font-size: min(12.55vw, 5.25rem); }
   .hero h1 em { margin: 0 auto; }
   .hero-copy { max-width: 25rem; margin: 1.25rem auto 0; font-size: 1rem; }
   .hero-actions { margin-top: 1.5rem; }

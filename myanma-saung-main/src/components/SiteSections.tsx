@@ -43,12 +43,12 @@ const team = [
 const Architecture = () => (
   <Accordion type="single" collapsible className="glass mt-8 rounded-3xl px-5 md:px-8">
     <AccordionItem value="architecture" className="border-0">
-      <AccordionTrigger className="py-6 text-left font-semibold hover:no-underline">
+      <AccordionTrigger className="gap-3 py-6 text-left font-display text-2xl font-medium leading-tight tracking-tight hover:no-underline sm:text-[1.75rem]">
         System architecture and tools
       </AccordionTrigger>
       <AccordionContent className="pb-6">
         <div className="grid items-center gap-8 lg:grid-cols-[2fr_3fr]">
-          <dl className="space-y-5 leading-6">
+          <dl className="architecture-copy space-y-5">
             <div>
               <dt className="font-semibold">Video processing</dt>
               <dd className="text-muted-foreground">YOLO and OpenCV locate the strings and measure motion. MediaPipe tracks fingertips as they cross each string.</dd>
@@ -76,7 +76,7 @@ const Architecture = () => (
               height="2125"
               loading="lazy"
             />
-            <span className="absolute bottom-4 right-5 flex items-center gap-2 text-xs">
+            <span className="absolute bottom-4 right-5 flex items-center gap-2 text-[.8125rem] font-medium">
               <ZoomIn size={16} /> Open full diagram
             </span>
           </a>
@@ -142,14 +142,14 @@ const Workflow = () => {
         <Accordion type="single" value={String(step)} onValueChange={value => setStep(Number(value))}>
           {steps.map(({ title, detail }, index) => (
             <AccordionItem className="workflow-step" value={String(index)} key={title}>
-              <AccordionTrigger className="gap-2 text-left text-base font-semibold hover:text-[var(--brass)] hover:no-underline sm:text-lg">
+              <AccordionTrigger className="gap-2 text-left text-base font-semibold tracking-[-.022em] hover:text-[var(--brass)] hover:no-underline sm:text-lg">
                 <span className="flex items-center gap-4">
                   <span className="step-number" aria-hidden="true">0{index + 1}</span>
                   <span className="sr-only">Step {index + 1}.</span>
                   {title}
                 </span>
               </AccordionTrigger>
-              <AccordionContent className="pl-11 leading-6 text-muted-foreground sm:text-[.95rem]">
+              <AccordionContent className="pl-11 text-[.9375rem] leading-relaxed text-muted-foreground sm:text-base">
                 {detail}
               </AccordionContent>
             </AccordionItem>
@@ -170,7 +170,7 @@ const SiteSections = () => (
         <div>
           <p className="eyebrow">About</p>
           <h2 className="home-heading" id="about-title">The <em>team</em></h2>
-          <p className="mt-5 max-w-md leading-7 text-muted-foreground">
+          <p className="mt-5 max-w-md leading-relaxed text-muted-foreground sm:text-[1.0625rem]">
             We study how to transcribe Myanmar harp performances. Our work brings together computer vision, audio analysis, and the musical judgment of the player.
           </p>
         </div>
@@ -178,7 +178,7 @@ const SiteSections = () => (
           {team.map(([name, role]) => (
             <div key={name} className="grid items-center gap-1 py-5 sm:grid-cols-[2fr_3fr] sm:gap-5">
               <dt className="font-semibold">{name}</dt>
-              <dd className="text-sm leading-6 text-muted-foreground">{role}</dd>
+              <dd className="text-muted-foreground">{role}</dd>
             </div>
           ))}
         </dl>

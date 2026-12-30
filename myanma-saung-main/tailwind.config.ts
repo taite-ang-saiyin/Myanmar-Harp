@@ -15,8 +15,8 @@ export default {
     },
     extend: {
       fontFamily: {
-        sans: ['DM Sans Variable', 'system-ui', 'sans-serif'],
-        heading: ['DM Sans Variable', 'system-ui', 'sans-serif'],
+        sans: ['Inter Variable', 'system-ui', 'sans-serif'],
+        heading: ['Inter Variable', 'system-ui', 'sans-serif'],
         display: ['Newsreader Variable', 'Georgia', 'serif'],
       },
       colors: {

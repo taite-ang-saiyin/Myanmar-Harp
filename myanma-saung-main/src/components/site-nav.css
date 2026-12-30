@@ -1,15 +1,17 @@
 .site-section-link {
   padding: .625rem .25rem;
   border-radius: 999px;
-  font-size: .875rem;
+  font-size: .9375rem;
   line-height: 1.25rem;
   text-align: center;
-  font-weight: 500;
+  font-weight: 535;
+  letter-spacing: -.02em;
 }
 
 .site-section-link[aria-current] { font-weight: 650; }
 .site-section-link:is(:hover, :focus-visible) { color: var(--brass); }
 
+.site-menu-link { font-size: .9375rem; font-weight: 520; }
 .site-menu-link[aria-current] {
   background: var(--control-fill);
   box-shadow: var(--glass-edge), var(--control-depth);

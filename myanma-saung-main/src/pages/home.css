@@ -16,12 +16,12 @@
 
 .home-heading {
   margin: 1.125rem 0 0 -.025em;
-  font: 465 clamp(2.6rem, 5vw, 4.65rem)/1.03 'Newsreader Variable', Georgia, serif;
-  letter-spacing: -.043em;
+  font: 475 clamp(2.6rem, 5vw, 4.65rem)/1.055 'Newsreader Variable', Georgia, serif;
+  letter-spacing: -.03em;
   text-wrap: balance;
 }
 
-.home-heading em { color: #934829; font-weight: 400; }
+.home-heading em { color: #934829; font-weight: 415; letter-spacing: -.024em; }
 .workflow-still {
   --tint: .29;
   border-radius: clamp(1.5rem, 2.5vw, 2.5rem);
@@ -89,6 +89,18 @@
   border-radius: 2rem;
 }
 .team-list > div + div { border-top: 1px solid rgb(66 33 16 / 12%); }
+
+.architecture-copy dt, .team-list dt {
+  font-size: clamp(1rem, 1.2vw, 1.125rem);
+  font-weight: 620;
+  letter-spacing: -.023em;
+  line-height: 1.35;
+}
+.architecture-copy dd, .team-list dd {
+  font-size: clamp(.9375rem, 1.1vw, 1rem);
+  line-height: 1.62;
+}
+.architecture-copy dd { margin-top: .3rem; }
 
 .home-contact {
   position: relative;

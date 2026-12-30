@@ -1,4 +1,4 @@
-@import '@fontsource-variable/dm-sans';
+@import '@fontsource-variable/inter/standard.css';
 @import '@fontsource-variable/newsreader/standard.css';
 @import '@fontsource-variable/newsreader/standard-italic.css';
 
@@ -62,8 +62,16 @@
 
   body {
     @apply bg-background font-sans text-foreground antialiased;
+    font-optical-sizing: auto;
+    font-kerning: normal;
+    letter-spacing: -.012em;
     accent-color: hsl(var(--primary));
   }
+
+  :where(h1, h2, h3) { text-wrap: balance; }
+  :where(p, dd) { text-wrap: pretty; }
+  :where(button, input, select, textarea) { letter-spacing: inherit; }
+  :where(time, input[type="number"]) { font-variant-numeric: tabular-nums; }
 
   :focus-visible {
     outline: 3px solid hsl(var(--ring));
@@ -142,6 +150,7 @@
   .button-primary,
   .button-glass {
     @apply inline-flex h-12 shrink-0 items-center justify-center gap-2.5 whitespace-nowrap rounded-full px-6 text-sm font-semibold;
+    letter-spacing: -.018em;
     transition: background-color 180ms, box-shadow 180ms, transform 180ms;
   }
 
