@@ -30,6 +30,7 @@
     <div class="bar glass">
       <a class="brand" href="#overview"><img src="./assets/uit.png" alt="University of Information Technology" width="621" height="556">Saung Showcase</a>
       <nav aria-label="Showcase" id="navigation">
+        <span class="lens" aria-hidden="true"></span>
         <a href="#overview" aria-current="location">Overview</a>
         <a href="#analyzer">Harp Analyzer</a>
         <a href="#tour">Website tour</a>
@@ -44,7 +45,7 @@
         <audio id="sample" preload="none" src="./assets/analysis.mp4"></audio>
         <span id="sound-message" role="status"></span>
         <button class="menu glass" aria-expanded="false" aria-controls="navigation" aria-label="Menu">
-          <svg class="icon" aria-hidden="true"><path d="M3 8h18M3 16h18"/></svg>
+          <svg class="icon" aria-hidden="true"><path d="M3 8h18"/><path d="M3 16h18"/></svg>
         </button>
       </div>
     </div>
@@ -162,22 +163,22 @@
             <h2 id="tour-title">How it <em>works</em></h2>
             <div class="step">
               <h3><button aria-expanded="true" aria-controls="choose-copy"><span>01</span><span>Choose a video</span></button></h3>
-              <p id="choose-copy">Upload an MP4, MOV or WebM file, or pick a clip from the local Dataset. A clear view of both hands and the strings helps the analyzer follow the performance.</p>
+              <div class="description" id="choose-copy"><p>Upload an MP4, MOV or WebM file, or pick a clip from the local Dataset. A clear view of both hands and the strings helps the analyzer follow the performance.</p></div>
             </div>
             <div class="step">
               <h3><button aria-expanded="false" aria-controls="timeline-copy"><span>02</span><span>Explore the timeline</span></button></h3>
-              <p id="timeline-copy" hidden>Select a marker to pause the annotated video at that instant. Blue lines trace the strings. The dots on the hands show where the analyzer found the fingertips.</p>
+              <div class="description" id="timeline-copy" aria-hidden="true"><p>Select a marker to pause the annotated video at that instant. Blue lines trace the strings. The dots on the hands show where the analyzer found the fingertips.</p></div>
             </div>
             <div class="step">
               <h3><button aria-expanded="false" aria-controls="details-copy"><span>03</span><span>Review the results</span></button></h3>
-              <p id="details-copy" hidden>Open Analysis details to compare touch times with pitch estimates from the audio. Check uncertain moments against the recording and download the annotated video to keep.</p>
+              <div class="description" id="details-copy" aria-hidden="true"><p>Open Analysis details to compare touch times with pitch estimates from the audio. Check uncertain moments against the recording and download the annotated video to keep.</p></div>
             </div>
           </div>
           <div class="screens glass">
             <button class="screen" data-open="screen" aria-label="Enlarge the current website screen">
               <img loading="lazy" src="./assets/tour-choose.webp" width="1220" height="880" alt="Upload screen with Dataset and Upload video options">
-              <img loading="lazy" src="./assets/tour-timeline.webp" width="1220" height="880" alt="Annotated performance at 8.46 seconds with an interactive timeline" hidden>
-              <img loading="lazy" src="./assets/tour-details.webp" width="1220" height="774" alt="Analysis details showing touch times and audio estimates for the same recording" hidden>
+              <img loading="lazy" src="./assets/tour-timeline.webp" width="1220" height="880" alt="Annotated performance at 8.46 seconds with an interactive timeline" aria-hidden="true">
+              <img loading="lazy" src="./assets/tour-details.webp" width="1220" height="774" alt="Analysis details showing touch times and audio estimates for the same recording" aria-hidden="true">
               <span class="zoom"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg></span>
             </button>
             <div class="screen-controls">

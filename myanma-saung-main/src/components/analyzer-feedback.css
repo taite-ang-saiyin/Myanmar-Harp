@@ -3,24 +3,15 @@
   box-shadow: inset 0 1px 4px #391b0929, 0 1px 1px #ffffffc9;
 }
 
-.clip-switch::before {
-  content: '';
-  position: absolute;
-  inset: .25rem auto .25rem .25rem;
-  width: calc(50% - .25rem);
-  border: 1px solid rgb(255 255 255 / 84%);
-  border-radius: inherit;
+.clip-switch .glass-rail, .source-switch .glass-rail {
+  inset: .25rem;
 }
 
-.clip-switch::before,
-.source-switch [aria-pressed="true"],
 .timeline-event[aria-current],
 .analyzer-icon {
   background: var(--control-fill);
   box-shadow: var(--glass-edge), var(--control-depth);
 }
-
-.clip-switch[data-full="true"]::before { transform: translateX(100%); }
 
 .recording-choice {
   padding: 3px;
@@ -75,7 +66,7 @@
   .peer:checked ~ .recording-choice {
     background: hsl(var(--primary));
   }
-  .clip-switch::before, .source-switch [aria-pressed="true"], .timeline-event[aria-current], .analyzer-icon {
+  .timeline-event[aria-current], .analyzer-icon {
     background: hsl(var(--card));
     box-shadow: inset 0 0 0 1px hsl(var(--primary));
   }
@@ -85,15 +76,14 @@
   .analyzer-enter { animation: analyzer-appear 300ms ease-out; }
 
   .recording-choice {
-    transition: transform 220ms ease-out, background-color 160ms, color 160ms,
+    transition: transform .46s var(--glass-spring), background-color 160ms, color 160ms,
       border-color 180ms, box-shadow 180ms;
   }
   .recording-choice img { transition: transform 420ms cubic-bezier(.25, .8, .35, 1); }
-  .recording-choice:active { transform: scale(.98); }
+  .recording-choice:active { transform: scale(.977,.948); transition: transform 95ms ease-out; }
   .recording-check { animation: analyzer-select 320ms ease-out; }
-  .clip-switch::before { transition: transform 310ms cubic-bezier(.2, .82, .3, 1.1); }
 
-  .video-drop-icon { transition: transform 280ms ease-out; }
+  .video-drop-icon { transition: transform .46s var(--glass-spring); }
   .video-drop[data-drag="true"] .video-drop-icon { transform: scale(1.12); }
   .video-drop[data-drag="true"] .video-drop-icon svg { animation: analyzer-select 320ms ease-out; }
 

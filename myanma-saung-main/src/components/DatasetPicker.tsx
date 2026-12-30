@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { AudioLines, Check, Film, ShieldCheck } from 'lucide-react';
+import GlassLens from './GlassLens';
 import './analyzer-feedback.css';
 
 export type DatasetVideo = {
@@ -97,7 +98,8 @@ const DatasetPicker = ({ videos, apiBase, onAnalyze }: DatasetPickerProps) => {
         </div>
         <fieldset className="min-w-0">
           <legend className="sr-only">Analysis range</legend>
-          <div className="clip-switch relative grid grid-cols-2 rounded-full p-1" data-full={full}>
+          <div className="clip-switch relative isolate grid grid-cols-2 rounded-full p-1">
+            <GlassLens active={full ? 1 : 0} count={2} />
             {[false, true].map(whole => (
               <label key={String(whole)} className="relative cursor-pointer">
                 <input

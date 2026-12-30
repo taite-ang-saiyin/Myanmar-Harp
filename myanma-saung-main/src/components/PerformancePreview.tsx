@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Maximize2, Pause, Play } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { pitchEvents, sampleVideo as recording } from '@/lib/performanceSample';
@@ -11,6 +11,8 @@ const waveform = [
 ];
 
 export default function PerformancePreview({ onPluck }: { onPluck: (stringId: number) => void }) {
+  const playerBar = useRef<HTMLDivElement>(null);
+  const [origin, setOrigin] = useState<CSSProperties>();
   const audio = useRef<HTMLAudioElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
@@ -67,6 +69,13 @@ export default function PerformancePreview({ onPluck }: { onPluck: (stringId: nu
 
   function switchMode(open: boolean) {
     if (open) {
+      const bounds = playerBar.current?.getBoundingClientRect();
+      if (bounds) {
+        setOrigin({
+          '--player-x': `${bounds.left + bounds.width / 2 - window.innerWidth / 2}px`,
+          '--player-y': `${bounds.top + bounds.height / 2 - window.innerHeight / 2}px`,
+        } as CSSProperties);
+      }
       if (audio.current && !audio.current.paused) audio.current.pause();
     } else if (video.current) {
       if (!video.current.paused) video.current.pause();
@@ -75,7 +84,7 @@ export default function PerformancePreview({ onPluck }: { onPluck: (stringId: nu
   }
 
   return (
-    <div className="saung-player">
+    <div className="saung-player" ref={playerBar}>
       <audio
         ref={audio}
         preload="none"
@@ -136,7 +145,7 @@ export default function PerformancePreview({ onPluck }: { onPluck: (stringId: nu
         <DialogTrigger className="saung-expand" aria-label="Watch a 10-second saung-gauk performance" title="Watch video">
           <Maximize2 size={18} aria-hidden="true" />
         </DialogTrigger>
-        <DialogContent aria-describedby={undefined} className="glass-strong w-[94%] max-w-4xl gap-3 rounded-[1.75rem] p-3 sm:rounded-[1.75rem] [&>button]:right-3 [&>button]:top-2.5 [&>button]:grid [&>button]:size-9 [&>button]:place-items-center [&>button]:rounded-full [&>button]:bg-white/60 [&>button]:shadow-sm">
+        <DialogContent aria-describedby={undefined} style={origin} className="saung-preview glass-strong w-[94%] max-w-4xl gap-3 rounded-[1.75rem] p-3 sm:rounded-[1.75rem] [&>button]:right-3 [&>button]:top-2.5 [&>button]:grid [&>button]:size-9 [&>button]:place-items-center [&>button]:rounded-full [&>button]:bg-white/60 [&>button]:shadow-sm">
           <DialogTitle className="pl-2 pr-10 pt-2 text-base">Saung-gauk performance</DialogTitle>
           <video
             ref={video}

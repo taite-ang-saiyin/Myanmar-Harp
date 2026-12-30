@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import WorkspaceBackground from '@/components/WorkspaceBackground';
 import SiteNav from '@/components/SiteNav';
+import GlassLens from '@/components/GlassLens';
 import DatasetPicker, { type DatasetVideo } from '@/components/DatasetPicker';
 import VideoUploadZone from '@/components/VideoUploadZone';
 import SoundWaveLoader from '@/components/SoundWaveLoader';
@@ -268,6 +269,8 @@ const Index = () => {
   const [status, setStatus] = useState<ProcessingStatus>(initialJob ? 'analyzing' : 'idle');
   const [dataset, setDataset] = useState<DatasetResponse | 'unavailable' | null>(null);
   const [source, setSource] = useState<'dataset' | 'upload'>('dataset');
+  const sourcePanel = useRef<HTMLElement>(null);
+  const previousHeight = useRef(0);
   const [progress, setProgress] = useState<PredictionJobResponse | null>(null);
   const videos = dataset && dataset !== 'unavailable' ? dataset.videos : [];
   const modelMissing = dataset !== 'unavailable' && dataset?.model_ready === false;
@@ -291,6 +294,21 @@ const Index = () => {
   const [showDetails, setShowDetails] = useState(false);
   const [predictionDebugSummary, setPredictionDebugSummary] = useState<PredictionDebugSummary | null>(null);
   const predictedVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  // Measure only on a source change. An interrupted resize starts at the visible height.
+  useLayoutEffect(() => {
+    const panel = sourcePanel.current;
+    const from = previousHeight.current;
+    previousHeight.current = 0;
+    if (!from || !panel?.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const to = panel.getBoundingClientRect().height;
+    if (Math.abs(to - from) < 1) return;
+    const resize = panel.animate(
+      [{ height: `${from}px`, overflow: 'clip' }, { height: `${to}px`, overflow: 'clip' }],
+      { duration: 380, easing: 'cubic-bezier(.22,.82,.27,1)' },
+    );
+    return () => resize.cancel();
+  }, [source, status]);
 
   useEffect(() => {
     if (dataset !== null) return;
@@ -928,19 +946,23 @@ const Index = () => {
         )}
 
         {status !== 'complete' && (
-          <section className="glass space-y-5 rounded-[2rem] p-3 sm:p-5 lg:p-6">
+          <section ref={sourcePanel} className="glass space-y-5 rounded-[2rem] p-3 sm:p-5 lg:p-6">
             {status === 'idle' && dataset && (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 {videos.length > 0 && !modelMissing && (
-                  <div role="group" aria-label="Video source" className="source-switch flex rounded-full p-1">
+                  <div role="group" aria-label="Video source" className="source-switch relative isolate grid grid-cols-2 rounded-full p-1">
+                    <GlassLens active={source === 'dataset' ? 0 : 1} count={2} />
                     {(['dataset', 'upload'] as const).map(option => (
                       <button
                         key={option}
                         type="button"
                         aria-pressed={source === option}
-                        className={`flex min-h-10 items-center gap-2 rounded-full px-3 text-[13px] font-medium transition-colors max-[365px]:gap-1 max-[365px]:px-2 sm:px-5 sm:text-sm ${source === option ? 'glass-strong shadow-sm' : 'border border-transparent hover:bg-white/45'}`}
+                        className="flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-full px-3 text-[13px] font-medium transition-colors hover:text-[var(--brass)] max-[365px]:gap-1 max-[365px]:px-2 sm:px-5 sm:text-sm"
                         onClick={() => {
-                          setSource(option);
+                          if (source !== option) {
+                            previousHeight.current = sourcePanel.current?.getBoundingClientRect().height ?? 0;
+                            setSource(option);
+                          }
                           setErrorMessage(null);
                         }}
                       >
@@ -994,7 +1016,7 @@ const Index = () => {
                     framesTotal={progress?.frames_total}
                   />
                 )}
-                <aside className="self-center px-3 pb-4 pt-1 sm:px-4 lg:py-5 lg:pl-0">
+                <aside className="analyzer-enter self-center px-3 pb-4 pt-1 sm:px-4 lg:py-5 lg:pl-0">
                   <h2 className="font-display text-3xl font-medium tracking-tight">How it works</h2>
                   <ol className="mt-6 space-y-5">
                     {analyzerSteps.map(({ icon: Icon, title, text }) => (

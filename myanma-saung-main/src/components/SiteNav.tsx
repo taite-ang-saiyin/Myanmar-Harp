@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, AudioLines, Menu } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
+import GlassLens from './GlassLens';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import './site-nav.css';
 
@@ -81,15 +82,7 @@ const SiteNav = () => {
           onPointerLeave={() => setHovered(null)}
           onPointerCancel={() => setHovered(null)}
         >
-          <span
-            aria-hidden="true"
-            className="site-nav-glider"
-            style={{
-              width: `${100 / destinations.length}%`,
-              transform: `translateX(${Math.max(0, highlight) * 100}%)`,
-              opacity: highlight >= 0 ? 1 : 0,
-            }}
-          />
+          <GlassLens active={highlight} count={destinations.length} />
           {destinations.map((item, index) => link(item, index))}
         </div>
 
@@ -109,7 +102,7 @@ const SiteNav = () => {
                 <Menu size={20} />
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" sideOffset={16} className="glass-strong w-48 rounded-3xl p-2">
+            <DropdownMenuContent align="end" sideOffset={16} className="site-menu glass-strong w-48 rounded-3xl p-2">
               {destinations.map((item, index) => (
                 <DropdownMenuItem key={item.id} asChild>{link(item, index, true)}</DropdownMenuItem>
               ))}

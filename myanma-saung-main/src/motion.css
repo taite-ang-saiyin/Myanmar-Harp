@@ -2,24 +2,73 @@
 @view-transition { navigation: auto; }
 
 @media (prefers-reduced-motion: no-preference) {
+  :root { --glass-spring: cubic-bezier(.18, 1.18, .28, 1); }
+  @supports (animation-timing-function: linear(0, 1)) {
+    :root {
+      --glass-spring: linear(0, .054 3%, .195 7%, .48 13%, .77 21%, .945 29%,
+        1.031 38%, 1.048 45%, 1.031 54%, 1.007 65%, .998 78%, 1);
+    }
+  }
   header:has(> .site-nav) { view-transition-name: main-navigation; }
   ::view-transition-old(root) { animation: page-out .18s ease-in both; }
   ::view-transition-new(root) { animation: page-in .34s cubic-bezier(.22,.82,.32,1) both; }
   @keyframes page-out { to { opacity: 0; translate: 0 -5px; } }
   @keyframes page-in { from { opacity: 0; translate: 0 9px; } }
 
-  :is(.button-primary, .button-glass) {
-    transition: background-color .2s, box-shadow .24s, translate .22s, transform .28s cubic-bezier(.18, .96, .36, 1.4);
+  /* A transition can reverse in place if the user dismisses a surface mid-flight.
+     Radix waits for an animationend event before unmounting the closed surface. */
+  :is(.saung-preview, .site-menu)[role][data-state] {
+    animation: none;
+    transform: none;
+    transition: transform var(--expand-time) var(--glass-spring), opacity .19s ease-out;
   }
-  :is(.button-primary, .button-glass):not(:disabled):active {
-    transform: scale(.965);
-    transition-duration: .1s;
+  :is(.saung-preview, .site-menu)[role][data-state="closed"] {
+    opacity: 0;
+    transform: var(--collapsed);
+    transition: transform var(--contract-time) cubic-bezier(.4,0,.74,.4), opacity var(--contract-time) ease-in;
+    animation: surface-dismiss var(--contract-time) both;
+  }
+  @keyframes surface-dismiss { to { visibility: hidden; } }
+  @starting-style {
+    :is(.saung-preview, .site-menu)[role][data-state="open"] {
+      opacity: 0;
+      transform: var(--collapsed);
+    }
+  }
+
+  :is(.button-primary, .button-glass, .step-arrow, .saung-play) {
+    position: relative;
+    overflow: hidden;
+  }
+  :is(.button-primary, .button-glass, .step-arrow, .saung-play)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse 48% 70% at 50% 0%, #fff8, transparent),
+      radial-gradient(ellipse 31% 25% at 50% 107%, #ffedce99, transparent);
+    opacity: 0;
+    translate: var(--light-shift, 0%) 0;
+    transition: translate .22s cubic-bezier(.2, .7, .32, 1), opacity .25s;
+  }
+  :is(.button-primary, .button-glass, .step-arrow, .saung-play, .saung-expand):not(:disabled) {
+    transition: background-color .2s, box-shadow .24s, color .2s,
+      translate .47s var(--glass-spring), scale .53s var(--glass-spring);
+  }
+  :is(.button-primary, .button-glass, .step-arrow, .saung-play, .saung-expand):not(:disabled):active {
+    scale: .965 .92;
+    translate: 0 1px;
+    transition-duration: .095s;
+    transition-timing-function: ease-out;
     --button-depth: 0 2px 6px #37170447;
     --glass-depth: 0 1px 5px #411d071c;
   }
+  :is(.button-primary, .button-glass, .step-arrow, .saung-play):is(:active, :focus-visible)::after { opacity: .82; }
 
   @media (hover: hover) and (pointer: fine) {
-    :is(.button-primary, .button-glass):hover:not(:disabled, :active) { translate: 0 -2px; }
+    :is(.button-primary, .button-glass, .step-arrow, .saung-play):hover:not(:disabled)::after { opacity: .74; }
+    :is(.button-primary, .button-glass):hover:not(:disabled, :active) { translate: 0 -2px; scale: 1.018 1.033; }
+    :is(.step-arrow, .saung-play, .saung-expand):hover:not(:disabled, :active) { scale: 1.075; }
     .button-primary:hover:not(:disabled) {
       --button-depth: 0 2px 4px #411d071a, 0 12px 24px -7px #57290573;
     }

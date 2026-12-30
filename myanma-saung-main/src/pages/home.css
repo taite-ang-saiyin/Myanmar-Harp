@@ -51,14 +51,23 @@
 .step-arrow:focus-visible { outline-color: #fff; }
 
 .workflow-step {
+  position: relative;
+  isolation: isolate;
   border: 1px solid transparent;
   border-bottom-color: rgb(82 42 10 / 14%);
   padding: .125rem clamp(.75rem, 1.5vw, 1.5rem);
-  transition: background-color .25s, border-color .25s, box-shadow .25s;
+  transition: border-color .3s;
 }
 
-.workflow-step:has(+ [data-state="open"]), .workflow-step:last-child { border-bottom-color: transparent; }
-.workflow-step[data-state="open"] {
+.workflow-step:has(+ [data-state="open"]), .workflow-step:last-child,
+.workflow-step[data-state="open"] { border-bottom-color: transparent; }
+.workflow-step::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  z-index: -1;
+  opacity: 0;
   border: 1px solid rgb(255 255 255 / 82%);
   background: var(--glass-sheen), #fffaf264;
   border-radius: 1.5rem;
@@ -66,6 +75,7 @@
   -webkit-backdrop-filter: blur(16px) saturate(140%);
   backdrop-filter: blur(16px) saturate(140%);
 }
+.workflow-step[data-state="open"]::before { opacity: 1; }
 
 .step-number {
   width: 1.75rem;
@@ -116,7 +126,7 @@
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .workflow-still, .home-contact .button-glass { --tint: 1; }
   .step-arrow { background: #422a1b; color: white; }
-  .workflow-step[data-state="open"] {
+  .workflow-step::before {
     background: hsl(var(--card));
     border-color: hsl(var(--border));
     -webkit-backdrop-filter: none;
@@ -125,6 +135,21 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .workflow-step::before {
+    transform-origin: center 1.75rem;
+    transition: opacity .24s, scale .46s var(--glass-spring);
+  }
+  .workflow-step[data-state="closed"]::before { scale: .95 .82; }
+  .workflow-still img {
+    transition: opacity .38s ease-in-out, scale .62s cubic-bezier(.19,.81,.32,1);
+  }
+  .workflow-still img[alt=""] { scale: 1.065; }
+  .workflow-step [role="region"] {
+    animation-duration: .38s;
+    animation-timing-function: cubic-bezier(.24, .82, .27, 1);
+  }
+  .workflow-step [role="region"] > div { transition: opacity .23s, translate .34s; }
+  .workflow-step [role="region"][data-state="closed"] > div { opacity: 0; translate: 0 -.35rem; }
   .home-reveal > div:first-child,
   .home-reveal .workflow-still,
   .home-reveal .workflow-step,

@@ -28,7 +28,7 @@
   flex-shrink: 0;
   place-items: center;
   border-radius: 50%;
-  transition: transform 180ms, background-color 180ms;
+  transition: background-color 180ms;
 }
 
 .saung-play {
@@ -40,8 +40,14 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .saung-play:hover { transform: scale(1.05); }
-  .saung-player button:active { transform: scale(.95); }
+  /* Keep viewport centering independent of the trip to and from the player. */
+  .saung-preview[data-state] {
+    translate: -50% -50%;
+    --expand-time: .52s;
+    --contract-time: .22s;
+    --collapsed: translate3d(calc(var(--player-x, 0px) * .5), calc(var(--player-y, 0px) * .5), 0) scale(.68, .52);
+  }
+  body > [data-state]:has(+ .saung-preview) { background-color: rgb(32 17 8 / 63%); animation-duration: .22s; }
 }
 
 .saung-expand {
