@@ -1,100 +1,78 @@
-import { useEffect, useState } from 'react';
+import { Check, Circle, CircleDot } from 'lucide-react';
+import './analyzer-feedback.css';
 
 interface SoundWaveLoaderProps {
-  status: 'analyzing' | 'detecting' | 'generating';
+  status: 'uploading' | 'queued' | 'analyzing';
+  fileName: string | null;
+  stage?: string;
+  framesProcessed?: number;
+  framesTotal?: number;
 }
 
-const SoundWaveLoader = ({ status }: SoundWaveLoaderProps) => {
-  const [activeBars, setActiveBars] = useState<number[]>([]);
-  const barCount = 12;
+const statusMessages = {
+  uploading: 'Uploading video…',
+  queued: 'Waiting for analysis…',
+  analyzing: 'Analyzing performance…',
+};
 
-  useEffect(() => {
-    const interval = setInterval(() => {
-      const newHeights = Array.from({ length: barCount }, () => 
-        Math.random() * 60 + 20
-      );
-      setActiveBars(newHeights);
-    }, 150);
+const steps = [
+  { id: 'preparing_clip', label: 'Prepare', message: 'Preparing your recording…' },
+  { id: 'running_prediction', label: 'Track', message: 'Tracking hands and strings…' },
+  { id: 'checking_strikes', label: 'Vibration', message: 'Checking string vibrations…' },
+  { id: 'analyzing_audio', label: 'Audio', message: 'Matching plucks to the audio…' },
+];
 
-    return () => clearInterval(interval);
-  }, []);
-
-  const statusMessages = {
-    analyzing: 'Analyzing audio...',
-    detecting: 'Detecting patterns...',
-    generating: 'Generating notes...',
-  };
-
-  const statusProgress = {
-    analyzing: 33,
-    detecting: 66,
-    generating: 90,
-  };
-
+const SoundWaveLoader = ({ status, fileName, stage, framesProcessed, framesTotal }: SoundWaveLoaderProps) => {
+  const current = steps.findIndex(step => step.id === stage);
+  const message = steps[current]?.message ?? statusMessages[status];
+  const tracking = stage === 'running_prediction' && framesProcessed != null && framesTotal != null && framesTotal > 0;
   return (
-    <div className="flex flex-col items-center gap-8 py-8">
-      {/* Sound Wave Visualization */}
-      <div className="relative w-72 h-48 flex items-center justify-center">
-        {/* Glow background */}
-        <div className="absolute inset-0 bg-primary/20 rounded-full blur-3xl animate-pulse" />
-        
-        {/* Circular backdrop */}
-        <div className="absolute w-40 h-40 rounded-full border border-primary/20 bg-primary/5" />
-        <div className="absolute w-52 h-52 rounded-full border border-primary/10" />
-        
-        {/* Equalizer bars */}
-        <div className="relative flex items-end justify-center gap-1.5 h-24">
-          {Array.from({ length: barCount }).map((_, i) => {
-            const height = activeBars[i] || 30;
-            const delay = i * 0.05;
-            
-            return (
-              <div
-                key={i}
-                className="w-2 rounded-full transition-all duration-150 ease-out"
-                style={{
-                  height: `${height}%`,
-                  background: `linear-gradient(180deg, hsl(var(--primary)) 0%, hsl(var(--accent)) 100%)`,
-                  boxShadow: `0 0 10px hsl(var(--primary) / 0.5), 0 0 20px hsl(var(--primary) / 0.3)`,
-                  animationDelay: `${delay}s`,
-                }}
-              />
-            );
-          })}
-        </div>
-
-        {/* Floating music notes */}
-        <div className="absolute inset-0 pointer-events-none overflow-hidden">
-          <svg className="absolute top-4 left-8 w-6 h-6 text-primary/40 animate-float" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
-          </svg>
-          <svg className="absolute top-8 right-10 w-5 h-5 text-accent/50 animate-float" style={{ animationDelay: '1s' }} viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
-          </svg>
-          <svg className="absolute bottom-12 right-6 w-4 h-4 text-primary/30 animate-float" style={{ animationDelay: '2s' }} viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
-          </svg>
-        </div>
-      </div>
-
-      {/* Status text */}
-      <div className="flex flex-col items-center gap-4 w-full max-w-xs">
-        <p className="text-primary text-sm tracking-wider font-medium text-glow-primary">
-          {statusMessages[status]}
-        </p>
-        
-        {/* Progress bar */}
-        <div className="w-full h-1 bg-muted rounded-full overflow-hidden">
-          <div
-            className="h-full rounded-full transition-all duration-1000 ease-out"
-            style={{
-              width: `${statusProgress[status]}%`,
-              background: 'var(--gradient-primary)',
-              boxShadow: 'var(--shadow-glow-sm)',
-            }}
+    <div className="glass analyzer-enter flex min-h-[22rem] min-w-0 flex-col items-center justify-center rounded-3xl px-3 py-7 text-center sm:px-5">
+      <div aria-hidden="true" className="analysis-wave mb-5 flex h-12 items-center gap-1.5">
+        {[9, 17, 30, 20, 38, 48, 33, 20, 30, 17, 9].map((height, index) => (
+          <span
+            key={index}
+            className="w-1.5 rounded-full"
+            style={{ height, animationDelay: `${index * -105}ms` }}
           />
-        </div>
+        ))}
       </div>
+      <div role="status" className="max-w-full">
+        <p key={message} className="analyzer-enter text-balance font-display text-2xl font-medium tracking-tight sm:text-3xl">{message}</p>
+        <p className="mt-2 truncate text-sm text-muted-foreground">{fileName}</p>
+      </div>
+      <ol aria-label="Analysis stages" className="mt-6 grid w-full max-w-sm grid-cols-4">
+        {steps.map(({ id, label }, index) => {
+          const Icon = current > index ? Check : current === index ? CircleDot : Circle;
+          return (
+            <li key={id} aria-current={current === index ? 'step' : undefined}
+              className="analysis-stage relative grid justify-items-center gap-1 text-[11px] font-medium text-muted-foreground sm:text-xs">
+              <span className={`grid size-6 place-items-center rounded-full border border-white/80 shadow-sm transition-colors ${current >= index ? 'bg-primary text-primary-foreground' : 'bg-white/60'}`}>
+                <Icon className="analyzer-enter" size={14} aria-hidden="true" />
+              </span>
+              {label}
+              {current > index && <span className="sr-only"> complete</span>}
+            </li>
+          );
+        })}
+      </ol>
+      <div className="mt-4 flex min-h-11 w-full max-w-sm flex-col justify-center">
+        {tracking && (
+          <>
+            <progress aria-label="Frames processed" className="sr-only" value={framesProcessed} max={framesTotal} />
+            <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-primary/10 shadow-inner">
+              <div className="h-full origin-left rounded-full bg-gradient-to-r from-primary to-[var(--brass)] motion-safe:transition-transform motion-safe:duration-500"
+                style={{ transform: `scaleX(${Math.min(1, framesProcessed / framesTotal)})` }} />
+            </div>
+            <p className="mt-2 text-xs tabular-nums text-muted-foreground">
+              {framesProcessed.toLocaleString()} of {framesTotal.toLocaleString()} frames
+            </p>
+          </>
+        )}
+      </div>
+      <p className="text-balance text-sm text-muted-foreground">
+        {status === 'uploading' ? 'Keep this page open until the upload finishes.' : 'You can return to this page to check your results.'}
+      </p>
     </div>
   );
 };

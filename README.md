@@ -37,6 +37,7 @@ The system is split into clear layers:
 |-- hand-detection/                  # MediaPipe / RTMPose hand detection experiments
 |-- harp_pose_v11m_prepped/          # Model package location; weights are ignored
 |-- myanma-saung-main/               # React + Vite + Tailwind frontend
+|-- saung-showcase/                  # Independent two-faculty exhibition website
 |-- saung_strike_video_farneback_rules/
 |   |-- src/                         # Optical-flow vibration and rule engine modules
 |   `-- tests/                       # Rule-engine tests
@@ -70,6 +71,31 @@ The system is split into clear layers:
 | DevOps | Docker Compose, npm, Python requirements |
 
 ## Quick Start
+
+### Standalone Saung Showcase
+
+The [Saung Showcase](http://127.0.0.1:8081/) presents both faculty projects on its own website. Run `./launch-local.ps1 -Showcase -Open` from PowerShell to start both websites and the analyzer backend. The Computer Science section includes a frame comparison, a walkthrough of the interface, team credits and a link to [the Myanmar Harp homepage](http://127.0.0.1:8080/). The other faculty’s website field remains blank.
+
+To run only the showcase, use `npm start --prefix saung-showcase`. It has its own assets, requires no build and can be hosted separately. See the [showcase guide](saung-showcase/README.md) for both destination settings.
+
+### Windows local analyzer
+
+From the repository root, start or relaunch the configured app in PowerShell with `.\launch-local.ps1 -Open`. This opens [the analyzer](http://127.0.0.1:8080/analyzer) and starts any missing services on the local machine. Running services are reused. The launcher gives the backend access to the sibling `..\Dataset` folder if present. Startup logs are in `.run-logs\`.
+
+The launcher uses the repository's `.venv` if Uvicorn is installed there, then checks for the existing `harp_yolo` environment under `$HOME\anaconda3\envs`. The Dataset tab lists the readable recordings in the folder. Select a recording, drag the start time for a five-second test, or choose Full recording. Click Analyze video. The backend prepares a temporary copy at up to 1280 × 720 and 60 fps, and keeps the original untouched. Results are cached locally. Use Upload video for other files at their original resolution.
+
+On a fresh checkout, install Python 3.11 and Node.js, then put the trained model at `harp_pose_v11m_prepped\weights\best.pt`. For an NVIDIA GPU with a CUDA 12.8 compatible driver, run these commands once in PowerShell before launching.
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --index-url https://download.pytorch.org/whl/cu128 torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+npm ci --prefix myanma-saung-main
+```
+
+For CPU-only installation, replace `cu128` with `cpu`. To reuse another prepared environment, run `.\launch-local.ps1 -Python 'C:\path to environment\python.exe' -Open`.
+
+### Manual setup
 
 ### 1. Install dependencies
 

@@ -1,16 +1,19 @@
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ArrowLeft, ChevronLeft, ChevronRight, Film, Pause, Play } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Film, FolderOpen, Pause, Play } from "lucide-react";
+import WorkspaceBackground from "@/components/WorkspaceBackground";
+import SiteNav from "@/components/SiteNav";
 import {
   EVENT_TYPES, STRING_IDS, nearestGuide, parseGroundTruth, parseGuides, parseTouches,
   timelineCsv, touchCsv, touchLabels, validateEvent,
   type EventType, type GroundTruthEvent, type GroundTruthFile, type Guide, type Touch,
 } from "@/lib/groundTruth";
 
-const button = "inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-slate-700 px-3 py-1.5 text-sm font-medium text-slate-200 hover:border-teal-400/60 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40";
-const primary = "inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-teal-300 px-4 py-2 text-sm font-bold text-slate-950 hover:bg-teal-200 disabled:cursor-not-allowed disabled:opacity-40";
-const input = "w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-teal-400";
-const card = "rounded-xl border border-slate-800 bg-slate-900/80";
+const button = "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-full border border-primary/15 bg-white/50 px-3.5 py-2 text-sm font-medium text-foreground shadow-sm transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-50";
+const primary = "button-primary disabled:cursor-not-allowed disabled:opacity-50";
+const input = "min-w-0 rounded-xl border border-primary/15 bg-white/60 px-3 py-2 text-sm text-foreground focus:bg-white focus:outline-none focus:ring-2 focus:ring-ring/50";
+const card = "glass-strong min-w-0 rounded-3xl";
+const keycap = "inline-block min-w-6 rounded-md border border-primary/15 bg-white/60 px-1.5 py-0.5 text-center font-sans font-medium text-foreground";
 const initialDraft = { type: "pluck" as EventType, stringId: null as number | null, startSec: null as number | null,
   endSec: null as number | null, touchEventIndex: null as number | null, notes: "" };
 
@@ -26,6 +29,25 @@ function download(filename: string, content: string, type: string) {
   anchor.download = filename;
   anchor.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function FilePicker({ id, accept, onChange, disabled, className = button, children }: {
+  id: string;
+  accept: string;
+  onChange: (event: ChangeEvent<HTMLInputElement>) => void;
+  disabled?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div>
+      <input id={id} type="file" accept={accept} className="peer sr-only" disabled={disabled} onChange={onChange} />
+      <label htmlFor={id} className={className +
+        " cursor-pointer peer-disabled:cursor-not-allowed peer-disabled:opacity-50 peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2"}>
+        {children}
+      </label>
+    </div>
+  );
 }
 
 export default function GroundTruth() {
@@ -286,31 +308,35 @@ export default function GroundTruth() {
   }
 
   const baseName = file?.name.replace(/\.[^.]+$/, "") ?? "harp";
+  const videoPicker = (
+    <FilePicker id="ground-truth-video" accept="video/*,.mp4,.mov,.webm" className={primary} onChange={openVideo}>
+      <FolderOpen size={17} /> {file ? "Open another video" : "Open video"}
+    </FilePicker>
+  );
 
   return (
-    <main className="min-h-screen bg-slate-950 px-4 py-6 text-slate-100 sm:px-8 sm:py-9">
-      <div className="mx-auto max-w-[1440px] space-y-5">
-        <Link to="/analyzer" className="inline-flex items-center gap-2 text-sm text-slate-300 hover:text-teal-200">
-          <ArrowLeft size={16} /> Analyzer
-        </Link>
-        <header className="flex flex-wrap items-end justify-between gap-4">
+    <div className="relative min-h-screen">
+      <WorkspaceBackground />
+      <SiteNav />
+      <main className="relative z-10 mx-auto max-w-7xl space-y-5 px-4 pb-16 pt-[104px] sm:px-6 md:pt-32">
+        <header className="flex flex-wrap items-center justify-between gap-4 pb-1">
           <div>
-            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">String vibration labels</h1>
-            <p className="mt-2 max-w-2xl text-sm text-slate-300">Review the original clip and mark what you can verify. Use Uncertain when the string or release is hidden.</p>
+            <Link to="/analyzer" className="mb-3 inline-flex items-center gap-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground">
+              <ArrowLeft size={16} /> Back to analyzer
+            </Link>
+            <h1 className="font-display text-4xl font-medium tracking-tight sm:text-5xl">String vibration labels</h1>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">Mark the strings you see vibrating. Choose “Uncertain” if the string or release is hidden.</p>
           </div>
-          <div>
-            <input id="ground-truth-video" type="file" accept="video/*,.mp4,.mov,.webm" className="sr-only" onChange={openVideo} />
-            <label htmlFor="ground-truth-video" className={primary + " cursor-pointer"}><Film size={17} /> {file ? "Open another video" : "Open video"}</label>
-          </div>
+          {file && videoPicker}
         </header>
 
-        <div role="status" className={status ? "text-sm text-teal-200" : "sr-only"}>{status}</div>
-        {error && <p role="alert" className="rounded-md border border-amber-400/35 bg-amber-400/10 px-3 py-2 text-sm text-amber-100">{error}</p>}
-        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
-          <section className={card + " overflow-hidden"}>
-            {file && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3 text-sm">
+        <div role="status" className={status ? "glass rounded-2xl px-4 py-3 text-sm" : "sr-only"}>{status}</div>
+        {error && <p role="alert" className="rounded-2xl border border-amber-700/25 bg-amber-50/90 px-4 py-3 text-sm text-amber-950">{error}</p>}
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_368px]">
+          <section className={"glass min-w-0 overflow-hidden rounded-3xl" + (file ? "" : " flex flex-col self-stretch")} aria-label="Video player">
+            {file && <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 text-sm">
               <p className="break-all font-medium">{file.name}</p>
-              {ready && <p className="font-mono text-xs text-slate-400">{media.width} × {media.height} · {seconds(media.duration)}</p>}
+              {ready && <p className="font-mono text-xs text-muted-foreground">{media.width} × {media.height} · {seconds(media.duration)}</p>}
             </div>}
             {videoUrl ? (
               <div className="relative bg-black" style={{ aspectRatio: media.width ? media.width / media.height : 16 / 9 }}>
@@ -338,12 +364,17 @@ export default function GroundTruth() {
                   }}
                 />
               </div>
-            ) : <div className="grid aspect-video place-items-center bg-slate-900 text-center text-slate-300">
-              <p>Open a video to start labeling.</p>
+            ) : !file && <div className="m-3 flex min-h-72 flex-1 flex-col items-center justify-center gap-5 rounded-2xl border border-dashed border-primary/25 bg-white/25 px-4 py-10 text-center sm:min-h-80">
+              <span className="glass-strong grid h-16 w-16 place-items-center rounded-2xl text-primary"><Film size={28} strokeWidth={1.5} /></span>
+              <div>
+                <h2 className="font-display text-2xl font-medium tracking-tight sm:text-3xl">Open a performance video</h2>
+                <p className="mt-2 text-sm text-muted-foreground">Choose an MP4, MOV or WebM file to start labeling.</p>
+              </div>
+              {videoPicker}
             </div>}
-            <div className="space-y-3 px-4 py-3">
+            {file && <div className="space-y-4 px-4 py-4 sm:px-5">
               <label className="sr-only" htmlFor="playhead">Video position</label>
-              <input id="playhead" type="range" className="block w-full accent-teal-300" min={0} max={media.duration || 1}
+              <input id="playhead" type="range" className="block w-full cursor-pointer accent-primary" min={0} max={media.duration || 1}
                 step="0.001" value={time} disabled={!ready} onChange={(e) => seek(Number(e.target.value))} />
               <div className="flex flex-wrap items-center gap-2">
                 <button type="button" className={button} disabled={!ready} onClick={() => void togglePlayback()}>
@@ -351,7 +382,7 @@ export default function GroundTruth() {
                 </button>
                 <button type="button" className={button} disabled={!ready} onClick={() => step(-1)} aria-label="Previous frame"><ChevronLeft size={16} /> Frame</button>
                 <button type="button" className={button} disabled={!ready} onClick={() => step(1)} aria-label="Next frame">Frame <ChevronRight size={16} /></button>
-                <label className="inline-flex items-center gap-2 text-xs text-slate-300">Speed
+                <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">Speed
                   <select aria-label="Playback speed" value={rate} className={input + " py-1.5"} onChange={(e) => {
                     const value = Number(e.target.value);
                     setRate(value);
@@ -360,17 +391,15 @@ export default function GroundTruth() {
                     {[0.25, 0.5, 1, 1.5].map((speed) => <option key={speed} value={speed}>{speed}×</option>)}
                   </select>
                 </label>
-                <span className="ml-auto font-mono text-xs text-teal-200">{seconds(time)} · Frame {frame}</span>
+                <span className="ml-auto font-mono text-xs text-primary">{seconds(time)} · Frame {frame}</span>
               </div>
-              <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
-                <input id="ground-truth-guide" type="file" accept=".jsonl,.ndjson" className="sr-only" disabled={!ready} onChange={(e) => void loadFile(e, "guide")} />
-                <label htmlFor="ground-truth-guide" className={button + (ready ? " cursor-pointer" : " opacity-40")}>Load string guides</label>
-                <input id="ground-truth-touches" type="file" accept=".json" className="sr-only" disabled={!ready} onChange={(e) => void loadFile(e, "touch")} />
-                <label htmlFor="ground-truth-touches" className={button + (ready ? " cursor-pointer" : " opacity-40")}>Load touch timestamps</label>
-                {guides && <label className="inline-flex items-center gap-2 px-2 text-xs text-slate-300">
-                  <input type="checkbox" checked={showGuides} onChange={(e) => setShowGuides(e.target.checked)} /> Show guides
+              <div className="flex flex-wrap items-center gap-2 border-t border-primary/10 pt-4">
+                <FilePicker id="ground-truth-guide" accept=".jsonl,.ndjson" disabled={!ready} onChange={(e) => void loadFile(e, "guide")}>Load string guides</FilePicker>
+                <FilePicker id="ground-truth-touches" accept=".json" disabled={!ready} onChange={(e) => void loadFile(e, "touch")}>Load touch timestamps</FilePicker>
+                {guides && <label className="inline-flex items-center gap-2 px-2 text-xs text-muted-foreground">
+                  <input type="checkbox" className="accent-primary" checked={showGuides} onChange={(e) => setShowGuides(e.target.checked)} /> Show guides
                 </label>}
-                <label className="ml-auto inline-flex items-center gap-2 text-xs text-slate-300">Source FPS
+                <label className="ml-auto inline-flex items-center gap-2 text-xs text-muted-foreground">Source FPS
                   <input type="number" min="1" max="1000" step="0.001" value={fps} disabled={!ready}
                     className={input + " w-24 py-1.5"} onChange={(e) => {
                       const value = e.target.valueAsNumber;
@@ -379,7 +408,7 @@ export default function GroundTruth() {
                 </label>
               </div>
               {touches.length > 0 && <div className="flex flex-wrap items-center gap-2 text-sm">
-                <label className="flex items-center gap-2 text-slate-300">Touch event
+                <label className="flex min-w-0 flex-wrap items-center gap-2 text-muted-foreground">Touch event
                   <select className={input} value={draft.touchEventIndex ?? ""}
                     onChange={(e) => e.target.value === ""
                       ? setDraft((current) => ({ ...current, touchEventIndex: null }))
@@ -395,62 +424,66 @@ export default function GroundTruth() {
                 <button type="button" className={button} disabled={draft.touchEventIndex === touches.length - 1}
                   onClick={() => goToTouch(draft.touchEventIndex === null ? 0 : draft.touchEventIndex + 1)}>Next touch</button>
               </div>}
+            </div>}
+            <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 border-t border-primary/10 bg-white/25 p-4 text-xs text-muted-foreground">
+              <span><kbd className={keycap}>Space</kbd> Play or pause</span>
+              <span><kbd className={keycap}>←</kbd> <kbd className={keycap}>→</kbd> Step a frame</span>
+              <span><kbd className={keycap}>I</kbd> Mark start</span>
+              <span><kbd className={keycap}>O</kbd> Mark end</span>
             </div>
           </section>
 
-          <section className={card + " space-y-4 p-4"}>
+          <section className={card + " space-y-4 p-4 sm:p-5"}>
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-lg font-semibold">{editing ? "Edit annotation" : "New annotation"}</h2>
+              <h2 className="text-lg font-semibold tracking-tight">{editing ? "Edit annotation" : "New annotation"}</h2>
               <button type="button" className={button} onClick={resetDraft}>{editing ? "Cancel" : "Clear"}</button>
             </div>
-            <label className="block space-y-1.5 text-sm text-slate-300">Event type
-              <select className={input} value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value as EventType })}>
+            <label className="block text-sm font-medium">Event type
+              <select className={input + " mt-1.5 block w-full font-normal"} value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value as EventType })}>
                 {Object.entries(EVENT_TYPES).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
               </select>
             </label>
             <fieldset>
-              <legend className="mb-2 text-sm text-slate-300">String {draft.stringId === null ? "" : "· " + stringName(draft.stringId)}</legend>
-              <div className="grid grid-cols-8 gap-1.5">
+              <legend className="mb-2 text-sm font-medium">String {draft.stringId === null ? "" : "· " + stringName(draft.stringId)}</legend>
+              <div className="grid grid-cols-4 gap-1.5 min-[390px]:grid-cols-8">
                 {STRING_IDS.map((id) => <button type="button" key={id} aria-label={"String " + id} aria-pressed={draft.stringId === id}
-                  className={"rounded-md border py-1.5 text-center text-sm font-medium " + (draft.stringId === id
-                    ? "border-amber-300 bg-amber-200 text-slate-950"
-                    : "border-slate-700 text-slate-200 hover:border-teal-300 hover:bg-slate-800")}
+                  className={"rounded-xl border py-2 text-center text-sm font-medium tabular-nums transition-colors " + (draft.stringId === id
+                    ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                    : "border-primary/15 bg-white/50 hover:border-primary/30 hover:bg-white")}
                   onClick={() => setDraft({ ...draft, stringId: draft.stringId === id ? null : id })}>{stringName(id)}</button>)}
               </div>
             </fieldset>
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1.5">
-                <p className="text-xs text-slate-300">Release or start</p>
+                <p className="text-xs font-medium">Release or start</p>
                 <button type="button" className={button + " w-full"} disabled={!ready} onClick={() => mark("startSec")}>Mark start</button>
-                <p className="font-mono text-xs text-teal-200">{draft.startSec === null ? "Unset" : seconds(draft.startSec)}</p>
+                <p className="text-xs tabular-nums text-muted-foreground">{draft.startSec === null ? "Unset" : seconds(draft.startSec)}</p>
               </div>
               <div className="space-y-1.5">
-                <p className="text-xs text-slate-300">Visible end (optional)</p>
+                <p className="text-xs font-medium">Visible end (optional)</p>
                 <button type="button" className={button + " w-full"} disabled={!ready} onClick={() => mark("endSec")}>Mark end</button>
-                {draft.endSec === null ? <p className="text-xs text-slate-400">Unknown</p> :
+                {draft.endSec === null ? <p className="text-xs text-muted-foreground">Unknown</p> :
                   <button type="button" onClick={() => setDraft({ ...draft, endSec: null })}
-                    className="font-mono text-xs text-teal-200 underline" title="Clear end">{seconds(draft.endSec)} · clear</button>}
+                    className="block text-xs tabular-nums text-primary underline underline-offset-2" title="Clear end">{seconds(draft.endSec)} · clear</button>}
               </div>
             </div>
-            {draft.touchEventIndex !== null && <p className="flex items-center justify-between text-xs text-slate-300">
+            {draft.touchEventIndex !== null && <p className="flex items-center justify-between text-xs text-muted-foreground">
               Touch #{draft.touchEventIndex}
-              <button type="button" className="text-teal-200 underline" onClick={() => setDraft({ ...draft, touchEventIndex: null })}>Detach</button>
+              <button type="button" className="text-primary underline underline-offset-2" onClick={() => setDraft({ ...draft, touchEventIndex: null })}>Detach</button>
             </p>}
-            <label className="block space-y-1.5 text-sm text-slate-300">Notes (optional)
-              <textarea className={input + " min-h-[68px] resize-y"} maxLength={1000} value={draft.notes}
+            <label className="block text-sm font-medium">Notes (optional)
+              <textarea className={input + " mt-1.5 block min-h-[68px] w-full resize-y font-normal"} maxLength={1000} value={draft.notes}
                 onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
             </label>
             <button type="button" className={primary + " w-full"} disabled={!ready} onClick={save}>Save annotation</button>
-            <p className="text-xs leading-relaxed text-slate-400">Space plays or pauses. Arrow keys step one frame. I and O mark start and end.</p>
           </section>
         </div>
 
         <section className={card + " overflow-hidden"}>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4">
-            <h2 className="text-lg font-semibold">Saved annotations <span className="ml-1 text-sm font-normal text-slate-400">{events.length}</span></h2>
-            <div className="flex flex-wrap gap-2">
-              <input id="ground-truth-import" type="file" accept=".json" className="sr-only" disabled={!ready} onChange={(e) => void loadFile(e, "labels")} />
-              <label htmlFor="ground-truth-import" className={button + (ready ? " cursor-pointer" : " opacity-40")}>Import JSON</label>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-primary/10 p-4 sm:px-5">
+            <h2 className="text-lg font-semibold tracking-tight">Saved annotations <span className="ml-1 rounded-full bg-primary/10 px-2.5 py-1 text-sm font-medium tabular-nums">{events.length}</span></h2>
+            {file && <div className="flex flex-wrap gap-2">
+              <FilePicker id="ground-truth-import" accept=".json" disabled={!ready} onChange={(e) => void loadFile(e, "labels")}>Import JSON</FilePicker>
               <button type="button" className={button} disabled={!ready || !events.length} onClick={() => download(
                 baseName + "_ground_truth.json", JSON.stringify(snapshot(events), null, 2) + "\n", "application/json",
               )}>Export JSON</button>
@@ -459,35 +492,35 @@ export default function GroundTruth() {
               )}>Export timeline CSV</button>
               <button type="button" className={button} disabled={!benchmarkRows} title="Exports linked plucks and no-pluck labels for the touch benchmark"
                 onClick={() => download(baseName + "_touch_labels.csv", touchCsv(events), "text/csv")}>Export touch labels ({benchmarkRows})</button>
-            </div>
+            </div>}
           </div>
-          {events.length === 0 ? <p className="p-4 text-sm text-slate-400">Saved labels appear here. The original video stays on your computer.</p> :
+          {events.length === 0 ? <p className="p-4 text-sm text-muted-foreground sm:p-5">Saved labels appear here. The original video stays on your computer.</p> :
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead className="text-xs text-slate-400">
+                <thead className="bg-white/40 text-xs text-muted-foreground">
                   <tr>{["Start", "Visible end", "String", "Event", "Touch", "Notes", "Actions"].map((col) =>
                     <th key={col} scope="col" className="px-4 py-3 font-medium">{col}</th>)}</tr>
                 </thead>
                 <tbody>
-                  {events.map((row) => <tr key={row.id} className="border-t border-slate-800">
-                    <td className="whitespace-nowrap px-4 py-2.5 font-mono"><button type="button" onClick={() => seek(row.startSec)} className="text-teal-200 underline">{seconds(row.startSec)}</button></td>
+                  {events.map((row) => <tr key={row.id} className="border-t border-primary/10 hover:bg-white/50">
+                    <td className="whitespace-nowrap px-4 py-2.5 font-mono"><button type="button" onClick={() => seek(row.startSec)} className="text-primary underline underline-offset-2">{seconds(row.startSec)}</button></td>
                     <td className="whitespace-nowrap px-4 py-2.5 font-mono">{row.endSec === null ? "—" : seconds(row.endSec)}</td>
                     <td className="px-4 py-2.5">{row.stringId === null ? "—" : stringName(row.stringId)}</td>
                     <td className="px-4 py-2.5">{EVENT_TYPES[row.type]}</td>
                     <td className="px-4 py-2.5">{row.touchEventIndex === null ? "—" : "#" + row.touchEventIndex}</td>
-                    <td className="max-w-xs whitespace-pre-wrap break-words px-4 py-2.5 text-slate-300">{row.notes || "—"}</td>
+                    <td className="max-w-xs whitespace-pre-wrap break-words px-4 py-2.5 text-muted-foreground">{row.notes || "—"}</td>
                     <td className="whitespace-nowrap px-4 py-2.5">
                       {removeId === row.id ? <span className="inline-flex gap-2">
-                        <button type="button" className="text-rose-300 underline" onClick={() => {
+                        <button type="button" className="text-red-800 underline underline-offset-2" onClick={() => {
                           if (editing === row.id) resetDraft();
                           persist(events.filter((item) => item.id !== row.id));
                           setRemoveId(null);
                           setStatus("Annotation deleted.");
                         }}>Confirm delete</button>
-                        <button type="button" className="text-slate-300 underline" onClick={() => setRemoveId(null)}>Cancel</button>
+                        <button type="button" className="text-muted-foreground underline underline-offset-2" onClick={() => setRemoveId(null)}>Cancel</button>
                       </span> : <span className="inline-flex gap-3">
-                        <button type="button" className="text-teal-200 underline" onClick={() => edit(row)}>Edit</button>
-                        <button type="button" className="text-slate-300 underline" onClick={() => setRemoveId(row.id)}>Delete</button>
+                        <button type="button" className="text-primary underline underline-offset-2" onClick={() => edit(row)}>Edit</button>
+                        <button type="button" className="text-muted-foreground underline underline-offset-2 hover:text-red-800" onClick={() => setRemoveId(row.id)}>Delete</button>
                       </span>}
                     </td>
                   </tr>)}
@@ -495,7 +528,7 @@ export default function GroundTruth() {
               </table>
             </div>}
         </section>
-      </div>
-    </main>
+      </main>
+    </div>
   );
 }

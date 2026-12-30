@@ -6,17 +6,10 @@ import { componentTagger } from "lovable-tagger";
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
   server: {
-    host: "::",
+    host: "127.0.0.1",
     port: 8080,
     proxy: {
-      "/api": {
-        target: "http://127.0.0.1:8000",
-        changeOrigin: true,
-      },
-      "/predictions": {
-        target: "http://127.0.0.1:8000",
-        changeOrigin: true,
-      },
+      "^/(api|predictions|analysis-debug)/": { target: "http://127.0.0.1:8000", changeOrigin: false },
     },
     hmr: {
       overlay: false,

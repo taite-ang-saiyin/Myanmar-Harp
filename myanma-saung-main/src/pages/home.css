@@ -1,0 +1,149 @@
+.home-sections {
+  background:
+    radial-gradient(ellipse 50% 39% at 0% 28%, #dcac77ad, transparent),
+    radial-gradient(ellipse 45% 24% at 85% 15%, #e6c6a280, transparent),
+    radial-gradient(ellipse 50% 32% at 97% 56%, #d89e6e93, transparent),
+    linear-gradient(165deg, #fffaf3, #f5ebde 72%);
+}
+
+.home-section { padding-block: clamp(3.5rem, 7.6vw, 7.75rem); }
+.home-sections .eyebrow::before {
+  content: '';
+  width: 2.75rem;
+  height: 1px;
+  background: currentColor;
+}
+
+.home-heading {
+  margin: 1.125rem 0 0 -.025em;
+  font: 465 clamp(2.6rem, 5vw, 4.65rem)/1.03 'Newsreader Variable', Georgia, serif;
+  letter-spacing: -.043em;
+  text-wrap: balance;
+}
+
+.home-heading em { color: #934829; font-weight: 400; }
+.workflow-still {
+  --tint: .29;
+  border-radius: clamp(1.5rem, 2.5vw, 2.5rem);
+  padding: clamp(.4rem, .75vw, .7rem);
+}
+
+.workflow-still > div {
+  border-radius: clamp(1.125rem, 2vw, 2rem);
+  box-shadow: 0 1px 2px #fffc, 0 0 0 1px #512a1430;
+}
+
+.step-arrow {
+  width: 2.75rem;
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(138deg, #fff9ed52, #fff9ed12), #28130552;
+  border: 1px solid #ffffff8c;
+  box-shadow: inset 0 1px 1px #ffffffa6, inset 0 -1px 2px #ffffff50, var(--control-depth);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+  transition: background-color .2s, color .2s;
+}
+
+.step-arrow:hover, .step-arrow:focus-visible { color: #341e0d; background: #fff6ea; }
+.step-arrow:focus-visible { outline-color: #fff; }
+
+.workflow-step {
+  border: 1px solid transparent;
+  border-bottom-color: rgb(82 42 10 / 14%);
+  padding: .125rem clamp(.75rem, 1.5vw, 1.5rem);
+  transition: background-color .25s, border-color .25s, box-shadow .25s;
+}
+
+.workflow-step:has(+ [data-state="open"]), .workflow-step:last-child { border-bottom-color: transparent; }
+.workflow-step[data-state="open"] {
+  border: 1px solid rgb(255 255 255 / 82%);
+  background: var(--glass-sheen), #fffaf264;
+  border-radius: 1.5rem;
+  box-shadow: var(--glass-edge), 0 12px 36px -14px #6f3e133b;
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+}
+
+.step-number {
+  width: 1.75rem;
+  flex-shrink: 0;
+  color: var(--brass);
+  font: italic 440 1.375rem/1 'Newsreader Variable', Georgia, serif;
+}
+
+.team-list {
+  padding: .5rem clamp(1.25rem, 2.75vw, 2.5rem);
+  border-radius: 2rem;
+}
+.team-list > div + div { border-top: 1px solid rgb(66 33 16 / 12%); }
+
+.home-contact {
+  position: relative;
+  isolation: isolate;
+  color: #fff8ed;
+  background: #2b190f;
+  padding-block: clamp(4rem, 6.5vw, 7rem);
+}
+
+.home-contact::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(90deg, #2b190f 5%, #2b190fed 30%, #2b190f4d 87%),
+    linear-gradient(0deg, #2b190f 0%, transparent 45%),
+    url('/saung-hero.webp') right 77% / cover;
+}
+
+.home-contact .eyebrow, .home-contact .home-heading em { color: #f4c99d; }
+.home-contact .button-glass { --tint: .86; color: #321f13; }
+.home-contact a:focus-visible, .home-page footer a:focus-visible { outline-color: #fff; }
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .workflow-still, .home-contact .button-glass { --tint: .96; }
+  .step-arrow { background: #422a1b; color: white; }
+}
+
+@media (max-width: 720px) {
+  .home-contact::before { opacity: .52; }
+  .home-contact p { max-width: 19rem; }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .workflow-still, .home-contact .button-glass { --tint: 1; }
+  .step-arrow { background: #422a1b; color: white; }
+  .workflow-step[data-state="open"] {
+    background: hsl(var(--card));
+    border-color: hsl(var(--border));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .home-reveal > div:first-child,
+  .home-reveal .workflow-still,
+  .home-reveal .workflow-step,
+  .home-reveal .team-list > div {
+    animation: section-rise 620ms cubic-bezier(.17, .85, .26, 1) backwards;
+  }
+  .home-reveal .workflow-still { animation-delay: 80ms; }
+  .home-reveal :is(.workflow-step, .team-list > div):nth-child(2) { animation-delay: 65ms; }
+  .home-reveal :is(.workflow-step, .team-list > div):nth-child(3) { animation-delay: 130ms; }
+  .home-reveal :is(.workflow-step, .team-list > div):nth-child(4) { animation-delay: 195ms; }
+  .home-reveal :is(.workflow-step, .team-list > div):nth-child(5) { animation-delay: 260ms; }
+  .home-reveal :focus-within { animation: none; }
+  @keyframes section-rise {
+    from { opacity: .12; translate: 0 1.5rem; }
+    to { opacity: 1; translate: 0 0; }
+  }
+  .workflow-step .step-number { transition: transform .3s ease, color .3s; }
+  .workflow-step[data-state="open"] .step-number { transform: scale(1.12); color: #9a4420; }
+  .step-arrow svg { transition: transform .24s ease; }
+  .step-arrow:first-child:hover svg { transform: translateX(-3px); }
+  .step-arrow:last-child:hover svg { transform: translateX(3px); }
+}

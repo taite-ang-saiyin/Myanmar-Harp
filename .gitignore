@@ -63,6 +63,7 @@ saung_strike_video_farneback_rules/touch_events.csv
 *.avi
 *.wav
 !myanma-saung-main/public/intro-burmese-harp.mp4
+!saung-showcase/public/assets/analysis.mp4
 
 # Model weights are intentionally not committed.
 # Restore them at: harp_pose_v11m_prepped/weights/best.pt

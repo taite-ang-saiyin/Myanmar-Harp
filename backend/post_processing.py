@@ -1,4 +1,5 @@
 from pathlib import Path
+from collections.abc import Callable
 from collections import deque
 from queue import Empty, Full, Queue
 from threading import Thread
@@ -1696,6 +1697,7 @@ def run_video_predict(
     draw_hand_labels: bool = False,
     hand_pipeline_enabled: bool | None = None,
     prefer_spark_hands: bool = False,
+    progress_callback: Callable[[int, int], None] | None = None,
 ):
     started_total = time.perf_counter()
     use_spark = remote_yolo_enabled()
@@ -2029,9 +2031,16 @@ def run_video_predict(
             )
             state["candidate_frame_index"] = None
 
+    total_frames = max(0, int(cap.get(cv2.CAP_PROP_FRAME_COUNT))) if progress_callback else 0
+
+    def frame_finished() -> None:
+        nonlocal frame_count
+        frame_count += 1
+        if progress_callback and frame_count % 15 == 0:
+            progress_callback(frame_count, total_frames)
+
     def flush_ready_frames() -> None:
         nonlocal next_output_idx
-        nonlocal frame_count
         nonlocal hand_frames_detected
         nonlocal hand_landmarks_drawn
         nonlocal hand_fingertips_drawn
@@ -2075,7 +2084,7 @@ def run_video_predict(
                     fingertip_points=fingertip_points,
                 )
 
-            frame_count += 1
+            frame_finished()
             next_output_idx += 1
 
             if show_preview and cv2.waitKey(1) & 0xFF in [ord("q"), 27]:
@@ -2289,7 +2298,7 @@ def run_video_predict(
                         frame_strings=frame_strings,
                         fingertip_points=fingertip_points,
                     )
-                frame_count += 1
+                frame_finished()
 
                 if show_preview and cv2.waitKey(1) & 0xFF in [ord("q"), 27]:
                     stop_requested = True
@@ -2353,6 +2362,8 @@ def run_video_predict(
         cv2.destroyAllWindows()
 
     processing_elapsed_sec = round(float(time.perf_counter() - loop_started_at), 3)
+    if progress_callback and (frame_count == 0 or frame_count % 15):
+        progress_callback(frame_count, total_frames)
 
     print(f"[DONE] Video finished. Frames processed: {frame_count}")
     transcoded = False

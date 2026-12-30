@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import AnimatedBackground from '@/components/AnimatedBackground';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import WorkspaceBackground from '@/components/WorkspaceBackground';
 import SiteNav from '@/components/SiteNav';
+import DatasetPicker, { type DatasetVideo } from '@/components/DatasetPicker';
 import VideoUploadZone from '@/components/VideoUploadZone';
 import SoundWaveLoader from '@/components/SoundWaveLoader';
 import MusicalNotesDisplay from '@/components/MusicalNotesDisplay';
-import { CheckCircle2, Gauge, Settings2, UploadCloud, Zap } from 'lucide-react';
+import PerformanceTimeline, { type TimelineEventPayload } from '@/components/PerformanceTimeline';
+import { formatSeconds } from '@/lib/formatSeconds';
+import { ArrowUpRight, AudioLines, ChevronDown, CircleAlert, Download, FolderOpen, Hand, RefreshCw, ScanLine, Upload } from 'lucide-react';
 import {
   CartesianGrid,
   Legend,
@@ -17,7 +20,9 @@ import {
   YAxis,
 } from 'recharts';
 
-type ProcessingStatus = 'idle' | 'analyzing' | 'detecting' | 'generating' | 'complete';
+type ProcessingStatus = 'idle' | 'uploading' | 'queued' | 'analyzing' | 'complete';
+type DatasetResponse = { videos: DatasetVideo[]; model_ready: boolean };
+type DatasetClip = { video: DatasetVideo; start: number; seconds: number | null };
 
 interface PredictionResponse {
   predicted_video_url?: string | null;
@@ -77,6 +82,8 @@ interface PredictionJobResponse {
   job_id?: string;
   status?: 'queued' | 'processing' | 'complete' | 'failed' | string;
   stage?: string;
+  frames_processed?: number;
+  frames_total?: number;
   file_name?: string;
   result?: PredictionResponse | null;
   error?: string | null;
@@ -184,19 +191,6 @@ interface AvStrikeEventPayload {
   recognition_source?: string | null;
 }
 
-interface TimelineEventPayload {
-  source: 'av' | 'vibration';
-  event_time: number;
-  finger_type: string;
-  touched_id: number | null;
-  struck_id: number | null;
-  label: string;
-  peak: number | null;
-  candidate_score: number | null;
-  confidence: number | null;
-  confidence_label: string | null;
-  strategy: string | null;
-}
 
 interface AlternatingSlotStringCandidatePayload {
   string_id?: number;
@@ -250,7 +244,7 @@ interface PredictionDebugSummary {
   responseKeys: string[];
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.PROD ? '' : 'http://127.0.0.1:8000');
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
 
 const EVENT_ACTIVE_WINDOW_SEC = 0.2;
 const DISPLAY_FINGER_TYPES = new Set(['thumb', 'index']);
@@ -259,27 +253,28 @@ const ACCURATE_MODE_MAX_STRIKE_EVENTS = 500;
 const ACTIVE_PREDICTION_JOB_STORAGE_KEY = 'myanmar-harp-active-prediction-job';
 
 const analyzerSteps = [
-  { icon: UploadCloud, title: 'Choose a video', text: 'Upload an MP4, MOV, or WEBM performance clip.' },
-  { icon: Zap, title: 'Run analysis', text: 'The app detects hands, strings, touch events, and audio timing.' },
-  { icon: CheckCircle2, title: 'Review output', text: 'Check the annotated video, timeline rows, and generated notes.' },
+  { icon: ScanLine, title: 'String detection', text: 'Locate the strings in each frame.' },
+  { icon: Hand, title: 'Hand tracking', text: 'Follow the fingertips as they touch the strings.' },
+  { icon: AudioLines, title: 'Pitch matching', text: 'Compare each touch with the recorded sound.' },
 ];
 
-const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
-
-const formatSeconds = (value: number) => {
-  const safe = Number.isFinite(value) ? Math.max(0, value) : 0;
-  const minutes = Math.floor(safe / 60);
-  const seconds = safe - minutes * 60;
-  return `${minutes}:${seconds.toFixed(2).padStart(5, '0')}`;
-};
 
 const Index = () => {
-  const [status, setStatus] = useState<ProcessingStatus>('idle');
-  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [queryParams, setQueryParams] = useSearchParams();
+  const [initialJob] = useState(() => {
+    const id = queryParams.get('job');
+    return id && /^[a-f0-9]{32}$/.test(id) ? id : null;
+  });
+  const [status, setStatus] = useState<ProcessingStatus>(initialJob ? 'analyzing' : 'idle');
+  const [dataset, setDataset] = useState<DatasetResponse | 'unavailable' | null>(null);
+  const [source, setSource] = useState<'dataset' | 'upload'>('dataset');
+  const [progress, setProgress] = useState<PredictionJobResponse | null>(null);
+  const videos = dataset && dataset !== 'unavailable' ? dataset.videos : [];
+  const modelMissing = dataset !== 'unavailable' && dataset?.model_ready === false;
+  const showDataset = videos.length > 0 && source === 'dataset';
   const [predictedVideoUrl, setPredictedVideoUrl] = useState<string | null>(null);
   const [ksyNotes, setKsyNotes] = useState<string[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [isProcessing, setIsProcessing] = useState(false);
   const [videoLoadError, setVideoLoadError] = useState<string | null>(null);
   const [outputCodec, setOutputCodec] = useState<string | null>(null);
   const [inputHasAudioTrack, setInputHasAudioTrack] = useState<boolean | null>(null);
@@ -289,30 +284,31 @@ const Index = () => {
   const [audioDecisionEvents, setAudioDecisionEvents] = useState<AudioDecisionEventPayload[]>([]);
   const [avStrikeEvents, setAvStrikeEvents] = useState<AvStrikeEventPayload[]>([]);
   const [alternatingOnOffSlots, setAlternatingOnOffSlots] = useState<AlternatingOnOffSlotsPayload | null>(null);
-  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [activeJobId, setActiveJobId] = useState<string | null>(initialJob);
   const [activeJobFileName, setActiveJobFileName] = useState<string | null>(null);
   const [currentVideoTime, setCurrentVideoTime] = useState(0);
   const [videoDurationSec, setVideoDurationSec] = useState(0);
-  const [selectedEventIndex, setSelectedEventIndex] = useState<number | null>(null);
+  const [showDetails, setShowDetails] = useState(false);
   const [predictionDebugSummary, setPredictionDebugSummary] = useState<PredictionDebugSummary | null>(null);
   const predictedVideoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
-    if (!isProcessing) {
-      return;
-    }
-
-    const stages: ProcessingStatus[] = ['analyzing', 'detecting', 'generating'];
-    let stageIndex = 0;
-    setStatus(stages[stageIndex]);
-
-    const timer = setInterval(() => {
-      stageIndex = Math.min(stageIndex + 1, stages.length - 1);
-      setStatus(stages[stageIndex]);
-    }, 2200);
-
-    return () => clearInterval(timer);
-  }, [isProcessing]);
+    if (dataset !== null) return;
+    const controller = new AbortController();
+    const loadDataset = async () => {
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/dataset`, { signal: controller.signal });
+        if (!response.ok) throw new Error();
+        const data: DatasetResponse = await response.json();
+        if (!Array.isArray(data.videos)) throw new Error();
+        setDataset(data);
+      } catch {
+        if (!controller.signal.aborted) setDataset('unavailable');
+      }
+    };
+    loadDataset();
+    return () => controller.abort();
+  }, [dataset]);
 
   const resolveMediaUrl = (relativeOrAbsoluteUrl: string, apiResponseUrl?: string) => {
     if (relativeOrAbsoluteUrl.startsWith('http://') || relativeOrAbsoluteUrl.startsWith('https://')) {
@@ -333,7 +329,7 @@ const Index = () => {
   const clearActivePredictionJob = () => {
     localStorage.removeItem(ACTIVE_PREDICTION_JOB_STORAGE_KEY);
     setActiveJobId(null);
-    setActiveJobFileName(null);
+    setProgress(null);
   };
 
   const storeActivePredictionJob = (jobId: string, fileName: string | null) => {
@@ -364,11 +360,11 @@ const Index = () => {
     setAlternatingOnOffSlots(null);
     setCurrentVideoTime(0);
     setVideoDurationSec(0);
-    setSelectedEventIndex(null);
+    setShowDetails(false);
     setPredictionDebugSummary(null);
   };
 
-  const applyPredictionPayload = (payload: PredictionResponse, apiResponseUrl?: string) => {
+  const applyPredictionPayload = useCallback((payload: PredictionResponse, apiResponseUrl?: string) => {
     const predictedVideoUrlRaw =
       typeof payload.predicted_video_url === 'string' && payload.predicted_video_url.trim().length > 0
         ? payload.predicted_video_url
@@ -478,9 +474,8 @@ const Index = () => {
           : [],
     });
     clearActivePredictionJob();
-    setIsProcessing(false);
     setStatus('complete');
-  };
+  }, []);
 
   const responseErrorDetail = async (response: Response, fallback: string) => {
     try {
@@ -494,30 +489,30 @@ const Index = () => {
     return fallback;
   };
 
-  const handlePredictionJobUpdate = (job: PredictionJobResponse, apiResponseUrl?: string) => {
+  const handlePredictionJobUpdate = useCallback((job: PredictionJobResponse, apiResponseUrl?: string, sourceName = activeJobFileName) => {
     const jobId = typeof job.job_id === 'string' ? job.job_id : activeJobId;
-    const fileName = typeof job.file_name === 'string' ? job.file_name : activeJobFileName;
+    const fileName = sourceName ?? job.file_name;
     const jobStatus = String(job.status ?? '').toLowerCase();
 
     if (jobId && jobStatus !== 'complete' && jobStatus !== 'failed') {
       storeActivePredictionJob(jobId, fileName ?? null);
-      setIsProcessing(true);
-      setStatus((current) => (current === 'idle' ? 'analyzing' : current));
+      setProgress(job);
+      setStatus(jobStatus === 'queued' ? 'queued' : 'analyzing');
       return;
     }
 
     if (jobStatus === 'complete' && job.result && typeof job.result === 'object') {
+      setActiveJobFileName(fileName ?? null);
       applyPredictionPayload(job.result, apiResponseUrl);
       return;
     }
 
     if (jobStatus === 'failed') {
       clearActivePredictionJob();
-      setIsProcessing(false);
       setStatus('idle');
       setErrorMessage(job.error || 'Prediction failed.');
     }
-  };
+  }, [activeJobId, activeJobFileName, applyPredictionPayload]);
 
   useEffect(() => {
     try {
@@ -526,18 +521,18 @@ const Index = () => {
         return;
       }
       const parsed = JSON.parse(raw) as { jobId?: string; fileName?: string };
+      if (initialJob && parsed.jobId !== initialJob) return;
       if (typeof parsed.jobId !== 'string' || parsed.jobId.length === 0) {
         localStorage.removeItem(ACTIVE_PREDICTION_JOB_STORAGE_KEY);
         return;
       }
       setActiveJobId(parsed.jobId);
       setActiveJobFileName(typeof parsed.fileName === 'string' ? parsed.fileName : null);
-      setIsProcessing(true);
       setStatus('analyzing');
     } catch {
       localStorage.removeItem(ACTIVE_PREDICTION_JOB_STORAGE_KEY);
     }
-  }, []);
+  }, [initialJob]);
 
   useEffect(() => {
     if (!activeJobId) {
@@ -545,40 +540,54 @@ const Index = () => {
     }
 
     let cancelled = false;
+    let failures = 0;
+    let timer: ReturnType<typeof setTimeout>;
     const pollJob = async () => {
       try {
-        const response = await fetch(`${API_BASE_URL}/api/jobs/${activeJobId}`);
+        const response = await fetch(`${API_BASE_URL}/api/jobs/${encodeURIComponent(activeJobId)}`);
+        if (cancelled) return;
+        if (response.status === 404) {
+          clearActivePredictionJob();
+          setQueryParams({}, { replace: true });
+          setStatus('idle');
+          setErrorMessage('This job is no longer available. Choose the recording again to check for cached results.');
+          return;
+        }
         if (!response.ok) {
           throw new Error(await responseErrorDetail(response, 'Prediction job could not be found.'));
         }
         const job: PredictionJobResponse = await response.json();
         if (!cancelled) {
+          failures = 0;
+          setErrorMessage(null);
           handlePredictionJobUpdate(job, response.url);
+          if (job.status === 'failed' || job.status === 'complete') return;
         }
       } catch (error) {
-        if (cancelled) {
-          return;
+        if (cancelled) return;
+        failures++;
+        if (failures >= 3) {
+          setErrorMessage('Waiting for the analysis server to reconnect. Your job link is saved.');
         }
-        clearActivePredictionJob();
-        setIsProcessing(false);
-        setStatus('idle');
-        setErrorMessage(error instanceof Error ? error.message : 'Prediction job polling failed.');
       }
+      if (!cancelled) timer = setTimeout(pollJob, 2500);
     };
 
     pollJob();
-    const timer = setInterval(pollJob, 2500);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
-  }, [activeJobId]);
+  }, [activeJobId, handlePredictionJobUpdate, setQueryParams]);
 
-  const handleUpload = async (file: File) => {
-    setVideoFile(file);
+  const startAnalysis = async (input: File | DatasetClip) => {
+    const isClip = 'video' in input;
+    const fileName = isClip
+      ? input.video.name + (input.seconds === null ? '' : ` · ${input.start}–${input.start + input.seconds} s`)
+      : input.name;
+    setActiveJobFileName(fileName);
     resetPredictionOutput();
-    setIsProcessing(true);
-    setStatus('analyzing');
+    setStatus(isClip ? 'queued' : 'uploading');
 
     try {
       const query = new URLSearchParams();
@@ -587,29 +596,34 @@ const Index = () => {
       query.set('enable_debug_report', 'true');
       query.set('include_strike_debug', 'true');
       query.set('max_strike_events', String(ACCURATE_MODE_MAX_STRIKE_EVENTS));
-      const predictUrl = `${API_BASE_URL}/api/jobs/predict-video${query.toString() ? `?${query.toString()}` : ''}`;
-
-      const response = await fetch(predictUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': file.type || 'application/octet-stream',
-          'X-File-Name': file.name,
-        },
-        body: file,
-      });
+      const request: RequestInit = { method: 'POST' };
+      if (isClip) {
+        query.set('dataset_id', input.video.id);
+        query.set('start_sec', String(input.start));
+        if (input.seconds !== null) query.set('clip_seconds', String(input.seconds));
+      } else {
+        request.headers = {
+          'Content-Type': input.type || 'application/octet-stream',
+          'X-File-Name': input.name,
+        };
+        request.body = input;
+      }
+      const response = await fetch(`${API_BASE_URL}/api/jobs/predict-video?${query}`, request);
 
       if (!response.ok) {
         throw new Error(await responseErrorDetail(response, 'Prediction failed.'));
       }
 
       const job: PredictionJobResponse = await response.json();
-      handlePredictionJobUpdate(job, response.url);
+      if (job.job_id) setQueryParams({ job: job.job_id }, { replace: true });
+      handlePredictionJobUpdate(job, response.url, fileName);
     } catch (error) {
       clearActivePredictionJob();
       const message = error instanceof Error ? error.message : 'Prediction failed.';
-      setErrorMessage(message);
+      setErrorMessage(message === 'Failed to fetch'
+        ? 'Could not reach the analysis server. Check the connection and choose your video again.'
+        : message);
       setStatus('idle');
-      setIsProcessing(false);
     }
   };
 
@@ -712,11 +726,13 @@ const Index = () => {
     }
   });
 
-  const activeEventIndex = selectedEventIndex ?? autoActiveEventIndex;
-  const activeEvent =
-    activeEventIndex !== null && activeEventIndex >= 0 && activeEventIndex < timelineEvents.length
-      ? timelineEvents[activeEventIndex]
-      : null;
+  const seekToEvent = (time: number) => {
+    const video = predictedVideoRef.current;
+    if (!video) return;
+    video.pause();
+    video.currentTime = time;
+    setCurrentVideoTime(time);
+  };
 
   const sortedAudioDecisionEvents = [...audioDecisionEvents].sort((a, b) => {
     const ta = Number(a.audio?.onset_time_sec ?? a.touch?.timestamp_sec ?? a.audio?.touch_time_sec ?? 0) || 0;
@@ -862,134 +878,170 @@ const Index = () => {
           distancePx: number | null;
         }>);
 
+  const startOver = () => {
+    setQueryParams({}, { replace: true });
+    clearActivePredictionJob();
+    resetPredictionOutput();
+    setActiveJobFileName(null);
+    setStatus('idle');
+    window.scrollTo({ top: 0 });
+  };
+
   return (
-    <div className="min-h-screen relative overflow-hidden">
-      <AnimatedBackground />
+    <div className="relative min-h-screen">
+      <WorkspaceBackground />
       <SiteNav />
-      
-      <div className="relative z-10 pb-16 pt-24 md:pb-24">
-        <main id="analyzer" className="container mx-auto px-4 space-y-12">
-          <section className="mx-auto max-w-6xl">
-            <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-              <div>
-                <div className="inline-flex items-center gap-2 rounded-lg border border-cyan-300/25 bg-cyan-300/10 px-3 py-1.5 text-xs font-medium uppercase tracking-[0.18em] text-cyan-200">
-                  <Settings2 className="h-3.5 w-3.5" />
-                  Analyzer
-                </div>
-                <h2 className="mt-3 font-heading text-3xl font-bold leading-tight text-white md:text-4xl">
-                  Analyze your harp video
-                </h2>
-                <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-                  Upload a performance clip and the app will prepare the annotated video, note events, and review timeline.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-white/55">
-                  Supported: MP4, MOV, WEBM
-                </span>
-                <Link to="/ground-truth" className="rounded-lg border border-cyan-300/25 px-3 py-2 text-xs font-medium text-cyan-200 hover:bg-cyan-300/10">
-                  Label ground truth
-                </Link>
-              </div>
-            </div>
 
-            {!(status === 'complete' && predictedVideoUrl) && (
-            <div className="rounded-2xl border border-white/10 bg-card/70 p-4 shadow-[0_18px_70px_rgba(0,0,0,0.22)] backdrop-blur-xl">
-              <div className="grid items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-                <div className="h-full">
-                  {status === 'idle' && (
-                    <VideoUploadZone
-                      onUpload={handleUpload}
-                      isProcessing={isProcessing}
-                    />
+      <main id="analyzer" className="relative z-10 mx-auto max-w-6xl space-y-6 px-4 pb-16 pt-[6.5rem] sm:px-6 md:space-y-9 md:pb-24 md:pt-32">
+        <header className="flex flex-col items-start gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h1 className="text-balance font-display text-[clamp(2.5rem,5vw,4rem)] font-medium leading-[1.05] tracking-tight">
+              {status === 'complete' ? 'Performance analysis' : 'Analyze a performance'}
+            </h1>
+            <p className="mt-3 max-w-2xl text-sm leading-6 text-foreground/80 sm:text-base">
+              {status === 'complete'
+                ? 'Review your generated notes and the details of each detected pluck.'
+                : status !== 'idle'
+                  ? 'We’re checking the movement of the strings against the recorded sound.'
+                  : 'Choose a saung-gauk recording to see which strings were played and when.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link to="/ground-truth" className="button-glass px-4 sm:px-6">
+              Label ground truth
+              <ArrowUpRight className="size-4" aria-hidden="true" />
+            </Link>
+            {status === 'complete' && (
+              <button type="button" onClick={startOver} className="button-primary px-4 sm:px-6">
+                New analysis
+              </button>
+            )}
+          </div>
+        </header>
+
+        {errorMessage && (
+          <div role="alert" className="glass-strong flex items-center gap-3 rounded-2xl p-5 text-sm text-destructive">
+            <CircleAlert className="size-5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 break-words">{errorMessage}</span>
+            {activeJobId && <button type="button" className="button-glass ml-auto" onClick={startOver}>Back to videos</button>}
+          </div>
+        )}
+
+        {status !== 'complete' && (
+          <section className="glass space-y-5 rounded-[2rem] p-3 sm:p-5 lg:p-6">
+            {status === 'idle' && dataset && (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                {videos.length > 0 && !modelMissing && (
+                  <div role="group" aria-label="Video source" className="source-switch flex rounded-full p-1">
+                    {(['dataset', 'upload'] as const).map(option => (
+                      <button
+                        key={option}
+                        type="button"
+                        aria-pressed={source === option}
+                        className={`flex min-h-10 items-center gap-2 rounded-full px-3 text-[13px] font-medium transition-colors max-[365px]:gap-1 max-[365px]:px-2 sm:px-5 sm:text-sm ${source === option ? 'glass-strong shadow-sm' : 'border border-transparent hover:bg-white/45'}`}
+                        onClick={() => {
+                          setSource(option);
+                          setErrorMessage(null);
+                        }}
+                      >
+                        {option === 'dataset' ? (
+                          <><FolderOpen size={16} aria-hidden="true" /> Dataset <span className="text-muted-foreground">{videos.length}</span></>
+                        ) : (
+                          <><Upload size={16} aria-hidden="true" /> Upload video</>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="flex items-center gap-2 px-2 text-xs font-medium text-muted-foreground">
+                  {dataset === 'unavailable' || modelMissing ? (
+                    <span>{dataset === 'unavailable' ? 'Dataset unavailable' : 'Harp model missing'}</span>
+                  ) : (
+                    <><span aria-hidden="true" className="size-2 rounded-full bg-emerald-700 ring-4 ring-emerald-800/10" /> Analyzer ready</>
                   )}
-
-                  {isProcessing && (
-                    <div className="flex h-full items-center justify-center rounded-xl border border-white/10 bg-black/20 p-6 animate-scale-in">
-                      <SoundWaveLoader
-                        status={status as 'analyzing' | 'detecting' | 'generating'}
-                      />
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    aria-label="Refresh dataset"
+                    title="Refresh dataset"
+                    className="grid size-8 place-items-center rounded-full hover:bg-white/50"
+                    onClick={() => { setDataset(null); setErrorMessage(null); }}
+                  >
+                    <RefreshCw size={15} aria-hidden="true" />
+                  </button>
                 </div>
-
-                <aside className="flex h-full flex-col gap-3">
-                  <div className="rounded-xl border border-white/10 bg-black/20 p-3">
-                    <div className="space-y-3">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <Gauge className="h-4 w-4 text-emerald-300" />
-                          <h3 className="text-sm font-semibold text-white">Analysis profile</h3>
+              </div>
+            )}
+            {status === 'idle' && !dataset ? (
+              <p role="status" className="grid min-h-80 place-items-center text-sm text-muted-foreground">Loading recordings…</p>
+            ) : status === 'idle' && modelMissing ? (
+              <p role="alert" className="p-5 text-sm">The analyzer needs the trained harp model. Refresh after the model is installed.</p>
+            ) : status === 'idle' && showDataset ? (
+              <DatasetPicker
+                videos={videos}
+                apiBase={API_BASE_URL}
+                onAnalyze={(video, start, seconds) => startAnalysis({ video, start, seconds })}
+              />
+            ) : (
+              <div className="grid gap-6 lg:grid-cols-[1.45fr_1fr] lg:gap-10">
+                {status === 'idle' ? (
+                  <VideoUploadZone onUpload={startAnalysis} onError={setErrorMessage} />
+                ) : (
+                  <SoundWaveLoader
+                    status={status}
+                    fileName={activeJobFileName}
+                    stage={progress?.stage}
+                    framesProcessed={progress?.frames_processed}
+                    framesTotal={progress?.frames_total}
+                  />
+                )}
+                <aside className="self-center px-3 pb-4 pt-1 sm:px-4 lg:py-5 lg:pl-0">
+                  <h2 className="font-display text-3xl font-medium tracking-tight">How it works</h2>
+                  <ol className="mt-6 space-y-5">
+                    {analyzerSteps.map(({ icon: Icon, title, text }) => (
+                      <li key={title} className="flex items-start gap-3.5">
+                        <span className="analyzer-icon grid size-10 shrink-0 place-items-center rounded-full border border-white/80 text-[color:var(--brass)]">
+                          <Icon className="size-5" strokeWidth={1.65} aria-hidden="true" />
+                        </span>
+                        <div>
+                          <h3 className="text-sm font-semibold">{title}</h3>
+                          <p className="mt-1 text-sm leading-5 text-muted-foreground">{text}</p>
                         </div>
-                        <p className="mt-1.5 text-xs leading-5 text-white/55">
-                          Accurate analysis always runs YOLO on every frame, evaluates up to {ACCURATE_MODE_MAX_STRIKE_EVENTS} touch events, and uses audio pitch matching.
-                        </p>
-                      </div>
-                      <div className="rounded-lg border border-cyan-300/20 bg-cyan-300/10 px-3 py-2 text-xs font-medium text-cyan-100">
-                        Accurate profile
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl border border-white/10 bg-black/20 p-3">
-                    <h3 className="text-sm font-semibold text-white">What happens next</h3>
-                    <div className="mt-3 space-y-3">
-                      {analyzerSteps.map((step, index) => {
-                        const Icon = step.icon;
-                        return (
-                          <div key={step.title} className="flex gap-3">
-                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/10">
-                              <Icon className="h-4 w-4 text-cyan-200" />
-                            </div>
-                            <div>
-                              <p className="text-sm font-medium text-white">
-                                {index + 1}. {step.title}
-                              </p>
-                              <p className="mt-0.5 text-xs leading-5 text-white/50">{step.text}</p>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
+                      </li>
+                    ))}
+                  </ol>
+                  <p className="mt-6 border-t border-primary/15 pt-5 text-xs leading-5 text-muted-foreground">
+                    The accurate profile runs YOLO on every frame and checks up to {ACCURATE_MODE_MAX_STRIKE_EVENTS} touches against the audio.
+                  </p>
                 </aside>
               </div>
-            </div>
             )}
           </section>
+        )}
 
-          <div className="space-y-12">
-
-          {errorMessage && (
-            <div className="max-w-xl mx-auto glass-strong rounded-2xl p-6 text-center text-destructive animate-fade-in">
-              {errorMessage}
-            </div>
-          )}
-
-          {status === 'complete' && !predictedVideoUrl && (
-            <div className="max-w-4xl mx-auto glass-strong rounded-2xl p-6 animate-fade-in">
-              <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-4">
-                <h3 className="font-heading text-lg font-bold text-amber-200">
-                  Prediction Finished, But No Video URL Was Returned
-                </h3>
-                <p className="mt-2 text-sm text-amber-100/90">
-                  The backend appears to have finished processing, but the frontend did not receive a valid
-                  `predicted_video_url`, so the video player cannot be shown.
+        {status === 'complete' && <div className="space-y-6">
+          {!predictedVideoUrl && (
+            <div className="glass-strong rounded-[1.75rem] p-4 sm:p-6">
+              <div className="rounded-xl border border-amber-700/30 bg-amber-500/10 p-4">
+                <h2 className="text-lg font-semibold text-amber-900">
+                  The annotated video is unavailable
+                </h2>
+                <p className="mt-2 text-sm text-amber-900">
+                  The analysis finished without a video link. You can still review any notes below.
                 </p>
               </div>
 
-              {(videoFile || activeJobFileName) && (
-                <p className="mt-4 text-xs text-muted-foreground truncate">
-                  Source: {videoFile?.name ?? activeJobFileName}
+              {activeJobFileName && (
+                <p className="mt-4 truncate text-xs text-muted-foreground">
+                  {activeJobFileName}
                 </p>
               )}
 
               {predictionDebugSummary && (
                 <div className="mt-4 grid gap-3 md:grid-cols-2">
-                  <div className="rounded-xl border border-border/40 bg-background/20 p-4 text-xs">
+                  <div className="rounded-xl border border-border/70 bg-white/35 p-4 text-xs">
                     <p className="font-medium text-foreground/90">Response Diagnostics</p>
                     <p className="mt-2 text-muted-foreground">
-                      `predicted_video_url` (raw):{' '}
+                      <code>predicted_video_url</code> (raw):{' '}
                       <span className="break-all text-foreground/90">
                         {predictionDebugSummary.predictedVideoUrlRaw ?? 'null / missing'}
                       </span>
@@ -1001,35 +1053,35 @@ const Index = () => {
                       strike_results_count: {predictionDebugSummary.strikeResultsCount}
                     </p>
                     <p className="mt-2 text-muted-foreground">Response keys:</p>
-                    <p className="mt-1 break-all text-[11px] text-foreground/85">
+                    <p className="mt-1 break-all text-xs text-foreground/85">
                       {predictionDebugSummary.responseKeys.join(', ') || '(none)'}
                     </p>
                   </div>
 
-                  <div className="rounded-xl border border-border/40 bg-background/20 p-4 text-xs">
+                  <div className="rounded-xl border border-border/70 bg-white/35 p-4 text-xs">
                     <p className="font-medium text-foreground/90">Generated Event Files</p>
                     <p className="mt-2 text-muted-foreground">right decision events JSON:</p>
-                    <p className="mt-1 break-all text-[11px] text-foreground/85">
+                    <p className="mt-1 break-all text-xs text-foreground/85">
                       {predictionDebugSummary.rightDecisionEventsJsonPath ?? 'not provided'}
                     </p>
                     <p className="mt-2 text-muted-foreground">right strike events JSON:</p>
-                    <p className="mt-1 break-all text-[11px] text-foreground/85">
+                    <p className="mt-1 break-all text-xs text-foreground/85">
                       {predictionDebugSummary.rightStrikeEventsJsonPath ?? 'not provided'}
                     </p>
                     <p className="mt-2 text-muted-foreground">right audio decision events JSON:</p>
-                    <p className="mt-1 break-all text-[11px] text-foreground/85">
+                    <p className="mt-1 break-all text-xs text-foreground/85">
                       {predictionDebugSummary.rightAudioDecisionEventsJsonPath ?? 'not provided'}
                     </p>
                     <p className="mt-2 text-muted-foreground">right audio strike events JSON:</p>
-                    <p className="mt-1 break-all text-[11px] text-foreground/85">
+                    <p className="mt-1 break-all text-xs text-foreground/85">
                       {predictionDebugSummary.rightAudioStrikeEventsJsonPath ?? 'not provided'}
                     </p>
                     <p className="mt-2 text-muted-foreground">right AV decision events JSON:</p>
-                    <p className="mt-1 break-all text-[11px] text-foreground/85">
+                    <p className="mt-1 break-all text-xs text-foreground/85">
                       {predictionDebugSummary.rightAvDecisionEventsJsonPath ?? 'not provided'}
                     </p>
                     <p className="mt-2 text-muted-foreground">right AV strike events JSON:</p>
-                    <p className="mt-1 break-all text-[11px] text-foreground/85">
+                    <p className="mt-1 break-all text-xs text-foreground/85">
                       {predictionDebugSummary.rightAvStrikeEventsJsonPath ?? 'not provided'}
                     </p>
                     <p className="mt-2 text-muted-foreground">
@@ -1038,57 +1090,38 @@ const Index = () => {
                   </div>
                 </div>
               )}
-
-              <div className="mt-4 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearActivePredictionJob();
-                    setStatus('idle');
-                    setPredictedVideoUrl(null);
-                    setVideoLoadError(null);
-                    setAvStrikeEvents([]);
-                    setAlternatingOnOffSlots(null);
-                  }}
-                  className="glass px-4 py-2 rounded-xl text-xs font-medium hover:bg-primary/10 transition-colors duration-300"
-                >
-                  Back To Upload
-                </button>
-              </div>
             </div>
           )}
 
-          {/* Predicted Video */}
-          {status === 'complete' && predictedVideoUrl && (
-            <div className="mx-auto w-full max-w-6xl animate-fade-in">
-              <div className="mb-4">
-                <h3 className="font-heading text-lg font-bold">Predicted Video</h3>
-                <p className="text-xs text-muted-foreground">
-                  Annotated output generated with `harp_pose_v11m_prepped/weights/best.pt`
-                </p>
-                {predictionDebugSummary?.handBackend && (
-                  <p className="text-xs text-muted-foreground">
-                    {predictionDebugSummary.handBackend === 'spark' && 'Hand tracking on DGX Spark GPU'}
-                    {predictionDebugSummary.handBackend === 'hybrid' && 'Hand tracking on DGX Spark GPU and local CPU'}
-                    {predictionDebugSummary.handBackend === 'local' && (
-                      predictionDebugSummary.handInferenceSec === null
-                        ? 'Hand tracking on local CPU'
-                        : 'Hand tracking on local CPU (Spark fallback)'
-                    )}
-                    {predictionDebugSummary.handBackend === 'disabled' && 'Hand tracking disabled'}
-                    {predictionDebugSummary.handInferenceSec !== null && (
-                      ` · Spark hand inference ${predictionDebugSummary.handInferenceSec.toFixed(1)} s`
-                    )}
-                  </p>
-                )}
+          {predictedVideoUrl && (
+            <section className="glass-strong rounded-[1.75rem] p-4 sm:p-6">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <h2 className="mb-1 font-display text-3xl font-medium">Annotated video</h2>
+                  <p className="truncate text-sm text-muted-foreground">{activeJobFileName}</p>
+                </div>
+                <dl className="glass flex divide-x divide-primary/10 rounded-2xl py-2">
+                  {[
+                    { label: 'Frames', value: predictionDebugSummary?.framesProcessed },
+                    { label: 'Touches', value: touchEvents.length },
+                    { label: 'Plucks', value: usingAvStrikeTimeline ? sortedAvStrikeEvents.length : vibrationEvents.length },
+                  ].map(({ label, value }) => value != null && (
+                    <div className="flex min-w-20 flex-col-reverse items-center gap-0.5 px-3 sm:min-w-24" key={label}>
+                      <dt className="text-xs text-muted-foreground">{label}</dt>
+                      <dd className="text-lg font-semibold tabular-nums">{value.toLocaleString()}</dd>
+                    </div>
+                  ))}
+                </dl>
               </div>
 
-              <div className="relative">
+              <div className={timelineEvents.length ? 'grid gap-5 lg:grid-cols-[1.85fr_minmax(20rem,1fr)]' : ''}>
                 <video
                   ref={predictedVideoRef}
                   src={predictedVideoUrl}
-                  className="w-full rounded-xl"
+                  className="aspect-video max-h-[65vh] w-full rounded-2xl bg-stone-950"
+                  aria-label="Annotated performance"
                   controls
+                  playsInline
                   preload="metadata"
                   onLoadedMetadata={(event) => {
                     setVideoDurationSec(Number(event.currentTarget.duration) || 0);
@@ -1100,143 +1133,33 @@ const Index = () => {
                   onSeeked={(event) => {
                     setCurrentVideoTime(Number(event.currentTarget.currentTime) || 0);
                   }}
-                  onPlay={() => {
-                    setSelectedEventIndex(null);
-                  }}
-                  onError={() => {
-                    setVideoLoadError(`Unable to play predicted video at: ${predictedVideoUrl}`);
-                  }}
+                  onError={() => setVideoLoadError('This browser could not play the annotated video. Try downloading the MP4.')}
                 />
-                {/* ---------------------------------- Active Event Overlay --
-                {activeEvent && (
-                  <div className="pointer-events-none absolute left-3 top-3 max-w-[calc(100%-1.5rem)] rounded-xl border border-white/15 bg-black/65 px-3 py-2 text-xs text-white backdrop-blur-sm">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <span className="font-semibold text-cyan-200">{formatSeconds(Number(activeEvent.event_time) || 0)}</span>
-                      <span>
-                        String: <span className="font-semibold text-emerald-300">{activeEvent.struck_id == null ? 'Unknown' : `s${activeEvent.struck_id}`}</span>
-                      </span>
-                      <span>
-                        Label: <span className="font-semibold">{activeEvent.label === 'string_unknown' ? 'String unknown' : activeEvent.label}</span>
-                      </span>
-                      <span>
-                        Finger: <span className="font-semibold">{String(activeEvent.finger_type ?? '-')}</span>
-                      </span>
-                    </div>
-                    <div className="mt-1 text-[11px] text-white/80">
-                      {activeEvent.label === 'string_unknown'
-                        ? 'No reliable string assignment'
-                        : activeEvent.source === 'av'
-                        ? `touched s${activeEvent.touched_id ?? '?'} | conf ${Number(activeEvent.confidence ?? 0).toFixed(2)}${activeEvent.confidence_label ? ` (${activeEvent.confidence_label})` : ''}${activeEvent.strategy ? ` | ${activeEvent.strategy}` : ''}`
-                        : `touched s${activeEvent.touched_id ?? '?'} | peak z ${Number(activeEvent.peak ?? 0).toFixed(2)} | score ${Number(activeEvent.candidate_score ?? 0).toFixed(2)}`}
-                    </div>
-                  </div>
-                )}-------------------------------- */}
+                {timelineEvents.length > 0 && (
+                  <PerformanceTimeline
+                    events={timelineEvents}
+                    active={autoActiveEventIndex}
+                    duration={timelineDuration}
+                    time={currentVideoTime}
+                    onSeek={seekToEvent}
+                    summary={useAudioAttackTimeline
+                      ? `${sortedAvStrikeEvents.length} assigned · ${estimatedAttacks.length} estimated${unknownAttacks.length ? ` · ${unknownAttacks.length} unresolved` : ''}`
+                      : `${timelineEvents.length} ${usingAvStrikeTimeline ? 'plucks' : 'vibrations'}`}
+                  />
+                )}
               </div>
-
-              {timelineEvents.length > 0 && (
-                <div className="mt-4 rounded-xl border border-border/40 bg-background/20 p-4">
-                  <div className="mb-2 flex items-center justify-between gap-3">
-                    <p className="text-xs font-medium text-foreground/90">
-                      {useAudioAttackTimeline
-                        ? `Audio attack timeline (${sortedAvStrikeEvents.length} assigned, ${estimatedAttacks.length} estimated${unknownAttacks.length ? `, ${unknownAttacks.length} unresolved` : ''})`
-                        : `${usingAvStrikeTimeline ? 'AV Strike Timeline' : 'Vibration Timeline'} (${timelineEvents.length} event${timelineEvents.length === 1 ? '' : 's'})`}
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
-                      Click a marker to jump to that event
-                    </p>
-                  </div>
-
-                  {visualReleaseCount > 0 && (
-                    <p className="mb-2 text-xs text-muted-foreground">
-                      {visualReleaseCount} assigned using visible finger releases
-                    </p>
-                  )}
-
-                  <div className="relative h-10 rounded-lg bg-black/20">
-                    <div className="absolute inset-x-2 top-1/2 h-px -translate-y-1/2 bg-white/20" />
-                    {timelineDuration > 0 && (
-                      <div
-                        className="absolute bottom-1 top-1 w-px bg-cyan-300/80"
-                        style={{ left: `calc(${clamp01(currentVideoTime / timelineDuration) * 100}% - 0.5px)` }}
-                      />
-                    )}
-                    {timelineEvents.map((event, index) => {
-                      const t = Number(event.event_time) || 0;
-                      const label = String(event.label ?? '').toLowerCase();
-                      const isStrike = label === 'strike';
-                      const isEstimate = label === 'estimated_string';
-                      const isActive = activeEventIndex === index;
-                      const leftPct = timelineDuration > 0 ? clamp01(t / timelineDuration) * 100 : 0;
-                      return (
-                        <button
-                          key={`${t}-${event.struck_id ?? event.touched_id ?? index}-${index}`}
-                          type="button"
-                          aria-label={`Jump to event at ${formatSeconds(t)}${isEstimate ? `, estimated string ${event.struck_id}` : ''}`}
-                          title={`${formatSeconds(t)} | ${label === 'string_unknown' ? 'Unresolved attack' : `${isEstimate ? 'Estimated string' : 'String'} s${event.struck_id ?? '?'}`}`}
-                          className={`absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border transition-all ${
-                            isStrike
-                              ? 'border-emerald-300 bg-emerald-400/80'
-                              : isEstimate ? 'border-amber-300 bg-amber-400/75' : 'border-slate-400 bg-slate-600'
-                          } ${isActive ? 'scale-125 ring-2 ring-white/70' : 'hover:scale-110'}`}
-                          style={{ left: `${leftPct}%` }}
-                          onClick={() => {
-                            setSelectedEventIndex(index);
-                            const video = predictedVideoRef.current;
-                            if (video) {
-                              video.currentTime = t;
-                              setCurrentVideoTime(t);
-                              video.pause();
-                            }
-                          }}
-                        />
-                      );
-                    })}
-                  </div>
-
-                  <div className="mt-3 max-h-40 space-y-2 overflow-y-auto pr-1">
-                    {timelineEvents.map((event, index) => {
-                      const label = String(event.label ?? '').toLowerCase();
-                      const isActive = activeEventIndex === index;
-                      const isStrike = label === 'strike';
-                      const isEstimate = label === 'estimated_string';
-                      return (
-                        <button
-                          key={`row-${index}-${event.event_time ?? index}`}
-                          type="button"
-                          onClick={() => {
-                            setSelectedEventIndex(index);
-                            const t = Number(event.event_time) || 0;
-                            const video = predictedVideoRef.current;
-                            if (video) {
-                              video.currentTime = t;
-                              setCurrentVideoTime(t);
-                              video.pause();
-                            }
-                          }}
-                          className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs transition-colors ${
-                            isActive ? 'bg-primary/15 ring-1 ring-primary/40' : 'bg-black/10 hover:bg-black/20'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2">
-                            <span className={`h-2 w-2 rounded-full ${isStrike ? 'bg-emerald-400' : isEstimate ? 'bg-amber-400' : 'bg-slate-500'}`} />
-                            <span className="font-medium">{formatSeconds(Number(event.event_time) || 0)}</span>
-                            <span className="text-muted-foreground">
-                              {event.struck_id == null ? 'Unresolved attack' : `${isEstimate ? 'Estimated string' : 'String'} s${event.struck_id}`}
-                            </span>
-                          </span>
-                          <span className="text-muted-foreground">
-                            {label === 'string_unknown' ? 'Unassigned attack' : isEstimate
-                              ? event.strategy || 'Estimated from weak evidence'
-                              : event.source === 'av'
-                              ? `${label || 'unknown'} | conf ${Number(event.confidence ?? 0).toFixed(2)}${event.confidence_label ? ` (${event.confidence_label})` : ''}`
-                              : `${label || 'unknown'} | z ${Number(event.peak ?? 0).toFixed(1)}`}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+              {videoLoadError && (
+                <p role="alert" className="mt-3 text-sm text-destructive">{videoLoadError}</p>
               )}
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-muted-foreground">
+                  {timelineEvents.length > 0 && 'Select a marker or event to jump to that moment. '}
+                  {visualReleaseCount > 0 && `${visualReleaseCount} assigned using visible finger releases.`}
+                </p>
+                <a className="button-glass h-10 px-4 text-xs" href={predictedVideoUrl} download="harp-analysis.mp4">
+                  <Download size={15} aria-hidden="true" /> Download video
+                </a>
+              </div>
 
               {useAudioAttackTimeline && !predictionDebugSummary?.tuningCalibrated && (
                 <p className="mt-3 text-xs text-muted-foreground">
@@ -1246,38 +1169,54 @@ const Index = () => {
               {useAudioAttackTimeline && timelineEvents.length === 0 && (
                 <p className="mt-3 text-xs text-muted-foreground">No note attacks were detected in the audio.</p>
               )}
+            </section>
+          )}
 
+          <MusicalNotesDisplay alternatingSlots={alternatingOnOffSlots} />
+
+          {predictedVideoUrl && (
+            <section className="glass-strong rounded-[1.75rem] p-4 sm:p-6">
+              <h2 className="font-display text-3xl font-medium">
+                <button type="button" aria-expanded={showDetails} aria-controls="analysis-details"
+                  onClick={() => setShowDetails(value => !value)}
+                  className="flex w-full items-center justify-between gap-4 text-left">
+                  Analysis details
+                  <ChevronDown className={`size-5 transition-transform ${showDetails ? 'rotate-180' : ''}`} aria-hidden="true" />
+                </button>
+              </h2>
+              <div id="analysis-details" hidden={!showDetails}>
+              {showDetails && <>
               {predictionDebugSummary && (
-                <div className="mt-4 rounded-xl border border-border/40 bg-background/20 p-4 text-xs">
+                <div className="mt-4 rounded-xl border border-border/70 bg-white/35 p-4 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="font-medium text-foreground/90">Audio Mapping Diagnostics</p>
-                    <div className="flex flex-wrap gap-2 text-[11px] text-muted-foreground">
-                      <span className="rounded-full border border-border/40 bg-black/10 px-2 py-1">
+                    <p className="font-medium text-foreground/90">Audio mapping diagnostics</p>
+                    <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+                      <span className="rounded-full border border-border/70 bg-primary/5 px-2 py-1">
                         audio decisions: {predictionDebugSummary.rightAudioDecisionEventsCount}
                       </span>
-                      <span className="rounded-full border border-border/40 bg-black/10 px-2 py-1">
+                      <span className="rounded-full border border-border/70 bg-primary/5 px-2 py-1">
                         audio strikes: {predictionDebugSummary.rightAudioStrikeEventsCount}
                       </span>
-                      <span className="rounded-full border border-border/40 bg-black/10 px-2 py-1">
+                      <span className="rounded-full border border-border/70 bg-primary/5 px-2 py-1">
                         av strikes: {predictionDebugSummary.rightAvStrikeEventsCount}
                       </span>
-                      <span className="rounded-full border border-border/40 bg-black/10 px-2 py-1">
+                      <span className="rounded-full border border-border/70 bg-primary/5 px-2 py-1">
                         mode: {predictionDebugSummary.fusionMode ?? 'unknown'}
                       </span>
-                      <span className="rounded-full border border-border/40 bg-black/10 px-2 py-1">
+                      <span className="rounded-full border border-border/70 bg-primary/5 px-2 py-1">
                         audio: {predictionDebugSummary.audioDecisionMode ?? 'unknown'}
                       </span>
-                      <span className="rounded-full border border-border/40 bg-black/10 px-2 py-1">
+                      <span className="rounded-full border border-border/70 bg-primary/5 px-2 py-1">
                         snapshots: {predictionDebugSummary.analysisDebugSnapshotCount}
                       </span>
                     </div>
                   </div>
 
                   {predictionDebugSummary.analysisDebugReportUrl && (
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-cyan-300/20 bg-cyan-400/10 p-3">
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/20 bg-accent/40 p-3">
                       <div>
-                        <p className="text-cyan-100">Debug report generated</p>
-                        <p className="mt-1 text-[11px] text-cyan-100/70">
+                        <p className="text-primary">Debug report generated</p>
+                        <p className="mt-1 text-xs text-muted-foreground">
                           Includes conflict rows, pitch failures, timing, and frame snapshots.
                         </p>
                       </div>
@@ -1285,7 +1224,7 @@ const Index = () => {
                         href={predictionDebugSummary.analysisDebugReportUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="rounded-lg border border-cyan-300/30 bg-cyan-300/10 px-3 py-2 text-[11px] font-medium text-cyan-100 transition-colors hover:bg-cyan-300/20"
+                        className="button-glass"
                       >
                         Open Report
                       </a>
@@ -1293,12 +1232,12 @@ const Index = () => {
                   )}
 
                   {Object.keys(predictionDebugSummary.analysisDebugFlagCounts).length > 0 && (
-                    <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-muted-foreground">
+                    <div className="mt-3 flex flex-wrap gap-2 text-xs text-muted-foreground">
                       {Object.entries(predictionDebugSummary.analysisDebugFlagCounts)
                         .sort((a, b) => b[1] - a[1])
                         .slice(0, 8)
                         .map(([flag, count]) => (
-                          <span key={flag} className="rounded-full border border-border/40 bg-black/10 px-2 py-1">
+                          <span key={flag} className="rounded-full border border-border/70 bg-primary/5 px-2 py-1">
                             {flag.replace(/_/g, ' ')}: {count}
                           </span>
                         ))}
@@ -1306,40 +1245,40 @@ const Index = () => {
                   )}
 
                   {(predictionDebugSummary.audioPostprocessError || predictionDebugSummary.audioExtractionError) ? (
-                    <div className="mt-3 rounded-lg border border-amber-300/30 bg-amber-500/10 p-3">
-                      <p className="text-amber-100">
+                    <div className="mt-3 rounded-lg border border-amber-700/30 bg-amber-500/10 p-3">
+                      <p className="text-amber-900">
                         Audio mapping did not fully run for this response.
                       </p>
                       {predictionDebugSummary.audioPostprocessError && (
-                        <p className="mt-1 break-all text-[11px] text-amber-100/90">
+                        <p className="mt-1 break-all text-xs text-amber-900">
                           postprocess error: {predictionDebugSummary.audioPostprocessError}
                         </p>
                       )}
                       {predictionDebugSummary.audioExtractionError && (
-                        <p className="mt-1 break-all text-[11px] text-amber-100/90">
+                        <p className="mt-1 break-all text-xs text-amber-900">
                           audio error: {predictionDebugSummary.audioExtractionError}
                         </p>
                       )}
                     </div>
                   ) : predictionDebugSummary.rightAudioDecisionEventsCount === 0 ? (
-                    <div className="mt-3 rounded-lg border border-rose-300/20 bg-rose-500/10 p-3 text-rose-100">
-                      No inline audio mapping rows were returned by the backend for this upload.
+                    <div className="mt-3 rounded-lg border border-rose-300/20 bg-rose-500/10 p-3 text-rose-900">
+                      No audio matches were found for this recording.
                     </div>
                   ) : (
-                    <div className="mt-3 rounded-lg border border-emerald-300/20 bg-emerald-500/10 p-3 text-emerald-100">
-                      Audio mapping rows were returned by the backend and should appear below.
+                    <div className="mt-3 rounded-lg border border-emerald-700/20 bg-emerald-500/10 p-3 text-emerald-900">
+                      Audio matching finished. Review the string assignments below.
                     </div>
                   )}
                 </div>
               )}
 
               {touchMappingRows.length > 0 && (
-                <div className="mt-4 rounded-xl border border-border/40 bg-background/20 p-4">
+                <div className="mt-4 rounded-xl border border-border/70 bg-white/35 p-4">
                   <div className="mb-2 flex items-center justify-between gap-3">
-                    <p className="text-xs font-medium text-foreground/90">
-                      Touch Mapping Results ({touchMappingRows.length})
+                    <p className="text-sm font-semibold">
+                      Touch mapping results ({touchMappingRows.length})
                     </p>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       Showing only right thumb/index and left thumb touch events
                     </p>
                   </div>
@@ -1359,13 +1298,13 @@ const Index = () => {
                               video.pause();
                             }
                           }}
-                          className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs transition-colors ${
-                            isNearTime ? 'bg-cyan-500/10 ring-1 ring-cyan-400/30' : 'bg-black/10 hover:bg-black/20'
+                          className={`flex w-full flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs transition-colors ${
+                            isNearTime ? 'bg-primary/10 ring-1 ring-primary/30' : 'bg-primary/5 hover:bg-primary/10'
                           }`}
                           title={`Jump to touch event at ${formatSeconds(row.timestampSec)}`}
                         >
                           <span className="flex items-center gap-2">
-                            <span className="h-2 w-2 rounded-full bg-cyan-300" />
+                            <span className="h-2 w-2 rounded-full bg-primary" />
                             <span className="font-medium">{formatSeconds(row.timestampSec)}</span>
                             <span className="text-muted-foreground">
                               {row.handSide} {row.fingerType} touched s{row.touchedStringId ?? '?'}
@@ -1378,7 +1317,7 @@ const Index = () => {
                       );
                     })}
                     {touchMappingRows.length > 160 && (
-                      <p className="px-1 text-[11px] text-muted-foreground">
+                      <p className="px-1 text-xs text-muted-foreground">
                         Showing first 160 touch mapping rows.
                       </p>
                     )}
@@ -1387,52 +1326,52 @@ const Index = () => {
               )}
 
               {audioNoteRows.length > 0 && (
-                <div className="mt-4 space-y-4 rounded-xl border border-cyan-300/20 bg-background/20 p-4">
+                <div className="mt-4 space-y-4 rounded-xl border border-border/70 bg-white/35 p-4">
                   <div className="flex flex-wrap items-end justify-between gap-3">
                     <div>
-                      <p className="text-sm font-semibold text-foreground/95">Audio Strike Notes</p>
-                      <p className="mt-1 text-[11px] text-muted-foreground">
-                        Audio confirms the onset; note identity follows the CV-vibrated string. Pitch estimates above {MAX_AUDIO_F0_HZ} Hz are discarded.
+                      <p className="text-sm font-semibold text-foreground">Audio strike notes</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Audio confirms when a note begins. The vibrating string identifies the note. Pitch estimates above {MAX_AUDIO_F0_HZ} Hz are discarded.
                       </p>
                     </div>
-                    <div className="flex flex-wrap gap-2 text-[11px] text-muted-foreground">
-                      <span className="rounded-full border border-cyan-300/20 bg-cyan-300/10 px-2 py-1">
+                    <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+                      <span className="rounded-full border border-primary/20 bg-primary/5 px-2 py-1">
                         strikes: {audioNoteRows.length}
                       </span>
-                      <span className="rounded-full border border-emerald-300/20 bg-emerald-300/10 px-2 py-1">
+                      <span className="rounded-full border border-emerald-700/20 bg-emerald-600/10 px-2 py-1">
                         notes shown: {audioNoteRows.filter((row) => row.recognized).length}
                       </span>
-                      <span className="rounded-full border border-cyan-300/20 bg-cyan-300/10 px-2 py-1">
+                      <span className="rounded-full border border-primary/20 bg-primary/5 px-2 py-1">
                         pitch matched: {audioNoteRows.filter((row) => row.pitchMatched).length}
                       </span>
                     </div>
                   </div>
 
                   <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
-                    <div className="h-72 rounded-xl border border-white/10 bg-black/15 p-3">
+                    <div className="h-72 min-w-0 rounded-xl border border-border/70 bg-white/40 p-3">
                       <ResponsiveContainer width="100%" height="100%">
                         <LineChart data={audioNoteRows} margin={{ top: 12, right: 18, left: 4, bottom: 8 }}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
+                          <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                           <XAxis
                             dataKey="timeSec"
                             type="number"
                             domain={['dataMin', 'dataMax']}
                             tickFormatter={(value) => `${Number(value).toFixed(1)}s`}
-                            stroke="rgba(255,255,255,0.45)"
+                            stroke="hsl(var(--muted-foreground))"
                             fontSize={11}
                           />
                           <YAxis
                             domain={[0, MAX_AUDIO_F0_HZ]}
                             tickFormatter={(value) => `${Math.round(Number(value))}`}
-                            stroke="rgba(255,255,255,0.45)"
+                            stroke="hsl(var(--muted-foreground))"
                             fontSize={11}
                             width={46}
-                            label={{ value: 'Hz', angle: -90, position: 'insideLeft', fill: 'rgba(255,255,255,0.5)' }}
+                            label={{ value: 'Hz', angle: -90, position: 'insideLeft', fill: 'hsl(var(--muted-foreground))' }}
                           />
                           <Tooltip
                             contentStyle={{
-                              background: 'rgba(8, 15, 28, 0.96)',
-                              border: '1px solid rgba(103, 232, 249, 0.25)',
+                              background: 'hsl(var(--card))',
+                              border: '1px solid hsl(var(--border))',
                               borderRadius: '10px',
                               fontSize: '12px',
                             }}
@@ -1442,31 +1381,31 @@ const Index = () => {
                             type="monotone"
                             dataKey="detectedHz"
                             name="Detected Hz"
-                            stroke="#67e8f9"
+                            stroke="#9b5324"
                             strokeWidth={2}
-                            dot={{ r: 3, fill: '#67e8f9' }}
+                            dot={{ r: 3, fill: '#9b5324' }}
                           />
                           <Line
                             type="stepAfter"
                             dataKey="targetHz"
                             name="Target Hz"
-                            stroke="#86efac"
+                            stroke="#306359"
                             strokeWidth={1.5}
                             strokeDasharray="5 4"
                             connectNulls={false}
-                            dot={{ r: 2, fill: '#86efac' }}
+                            dot={{ r: 2, fill: '#306359' }}
                           />
                         </LineChart>
                       </ResponsiveContainer>
                     </div>
 
-                    <div className="overflow-hidden rounded-xl border border-white/10 bg-black/15">
-                      <div className="border-b border-white/10 px-3 py-2">
-                        <p className="text-xs font-medium text-foreground/90">Recognized-note summary</p>
+                    <div className="overflow-hidden rounded-xl border border-border/70 bg-white/40">
+                      <div className="border-b border-border/70 px-3 py-2">
+                        <p className="text-sm font-semibold">Recognized-note summary</p>
                       </div>
                       <div className="max-h-64 overflow-auto">
-                        <table className="w-full text-left text-[11px]">
-                          <thead className="sticky top-0 bg-slate-950/95 text-muted-foreground">
+                        <table className="w-full text-left text-xs">
+                          <thead className="sticky top-0 bg-card text-muted-foreground">
                             <tr>
                               <th className="px-3 py-2 font-medium">Note</th>
                               <th className="px-3 py-2 text-right font-medium">Count</th>
@@ -1476,8 +1415,8 @@ const Index = () => {
                           </thead>
                           <tbody>
                             {noteSummaryRows.map((row) => (
-                              <tr key={`note-summary-${row.noteName}`} className="border-t border-white/5">
-                                <td className="px-3 py-2 font-semibold text-cyan-100">{row.noteName}</td>
+                              <tr key={`note-summary-${row.noteName}`} className="border-t border-border/60">
+                                <td className="px-3 py-2 font-semibold text-primary">{row.noteName}</td>
                                 <td className="px-3 py-2 text-right">{row.count}</td>
                                 <td className="px-3 py-2 text-right">{row.targetHz?.toFixed(2) ?? '-'}</td>
                                 <td className="px-3 py-2 text-right">{row.averageConfidence.toFixed(2)}</td>
@@ -1496,10 +1435,10 @@ const Index = () => {
                     </div>
                   </div>
 
-                  <div className="overflow-hidden rounded-xl border border-white/10 bg-black/15">
+                  <div className="overflow-hidden rounded-xl border border-border/70 bg-white/40">
                     <div className="max-h-72 overflow-auto">
                       <table className="w-full min-w-[860px] text-left text-xs">
-                        <thead className="sticky top-0 bg-slate-950/95 text-muted-foreground">
+                        <thead className="sticky top-0 bg-card text-muted-foreground">
                           <tr>
                             <th className="px-3 py-2 font-medium">Time</th>
                             <th className="px-3 py-2 font-medium">Note</th>
@@ -1513,11 +1452,11 @@ const Index = () => {
                         </thead>
                         <tbody>
                           {audioNoteRows.slice(0, 500).map((row) => (
-                            <tr key={`pitch-row-${row.eventId}`} className="border-t border-white/5 hover:bg-white/[0.03]">
+                            <tr key={`pitch-row-${row.eventId}`} className="border-t border-border/60 hover:bg-primary/5">
                               <td className="px-3 py-2">
                                 <button
                                   type="button"
-                                  className="font-medium text-cyan-200 hover:text-cyan-100"
+                                  className="font-medium text-primary hover:underline"
                                   onClick={() => {
                                     const video = predictedVideoRef.current;
                                     if (video) {
@@ -1530,7 +1469,7 @@ const Index = () => {
                                   {formatSeconds(row.timeSec)}
                                 </button>
                               </td>
-                              <td className={`px-3 py-2 font-semibold ${row.recognized ? 'text-emerald-200' : 'text-amber-200'}`}>
+                              <td className={`px-3 py-2 font-semibold ${row.recognized ? 'text-emerald-900' : 'text-amber-900'}`}>
                                 {row.noteName}
                               </td>
                               <td className="px-3 py-2 text-right tabular-nums">{row.detectedHz?.toFixed(2) ?? '-'}</td>
@@ -1545,8 +1484,8 @@ const Index = () => {
                               <td className="px-3 py-2">
                                 <span className={`rounded-full border px-2 py-0.5 text-[10px] ${
                                   row.recognized
-                                    ? 'border-emerald-300/30 bg-emerald-400/10 text-emerald-200'
-                                    : 'border-amber-300/30 bg-amber-400/10 text-amber-200'
+                                    ? 'border-emerald-700/30 bg-emerald-600/10 text-emerald-900'
+                                    : 'border-amber-700/30 bg-amber-500/10 text-amber-900'
                                 }`}>
                                   {row.pitchMatched
                                     ? 'CV + pitch'
@@ -1567,19 +1506,19 @@ const Index = () => {
               )}
 
               {visibleAudioDecisionEvents.length > 0 && (
-                <div className="mt-4 rounded-xl border border-border/40 bg-background/20 p-4">
+                <div className="mt-4 rounded-xl border border-border/70 bg-white/35 p-4">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <p className="text-xs font-medium text-foreground/90">
-                        Audio Mapping Results ({visibleAudioDecisionEvents.length})
+                      <p className="text-sm font-semibold">
+                        Audio mapping results ({visibleAudioDecisionEvents.length})
                       </p>
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         Audio onset-based decision for right thumb/index only
                       </p>
                     </div>
-                    <div className="flex flex-wrap gap-2 text-[11px] text-muted-foreground">
+                    <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
                       {Object.entries(audioStatusCounts).slice(0, 8).map(([status, count]) => (
-                        <span key={`audio-status-${status}`} className="rounded-full border border-border/40 bg-black/10 px-2 py-1">
+                        <span key={`audio-status-${status}`} className="rounded-full border border-border/70 bg-primary/5 px-2 py-1">
                           {status}: {count}
                         </span>
                       ))}
@@ -1606,10 +1545,10 @@ const Index = () => {
                           ? detectedHzValue
                           : null;
                       const badgeClass = isStrike
-                        ? 'border-emerald-300/40 bg-emerald-500/10 text-emerald-200'
+                        ? 'border-emerald-700/40 bg-emerald-500/10 text-emerald-900'
                         : status === 'no_audio'
-                          ? 'border-rose-300/30 bg-rose-500/10 text-rose-200'
-                          : 'border-amber-300/30 bg-amber-500/10 text-amber-200';
+                          ? 'border-rose-300/30 bg-rose-500/10 text-rose-900'
+                          : 'border-amber-700/30 bg-amber-500/10 text-amber-900';
                       return (
                         <button
                           key={`audio-row-${event.event_id ?? index}`}
@@ -1622,13 +1561,13 @@ const Index = () => {
                               video.pause();
                             }
                           }}
-                          className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs transition-colors ${
-                            isNearTime ? 'bg-primary/15 ring-1 ring-primary/35' : 'bg-black/10 hover:bg-black/20'
+                          className={`flex w-full flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs transition-colors ${
+                            isNearTime ? 'bg-primary/15 ring-1 ring-primary/35' : 'bg-primary/5 hover:bg-primary/10'
                           }`}
                           title={`Jump to audio mapping event at ${formatSeconds(touchTime)}`}
                         >
                           <span className="flex min-w-0 items-center gap-2">
-                            <span className={`h-2 w-2 rounded-full ${isStrike ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                            <span className={`h-2 w-2 rounded-full ${isStrike ? 'bg-emerald-700' : 'bg-amber-600'}`} />
                             <span className="font-medium">{formatSeconds(touchTime)}</span>
                             <span className="text-muted-foreground truncate">
                               touch s{touchedStringId ?? '?'} {'->'} audio {isStrike ? `s${decidedStringId ?? '?'}`
@@ -1647,7 +1586,7 @@ const Index = () => {
                       );
                     })}
                     {visibleAudioDecisionEvents.length > 160 && (
-                      <p className="px-1 text-[11px] text-muted-foreground">
+                      <p className="px-1 text-xs text-muted-foreground">
                         Showing first 160 audio mapping rows.
                       </p>
                     )}
@@ -1655,68 +1594,46 @@ const Index = () => {
                 </div>
               )}
 
-              {(videoFile || activeJobFileName) && (
-                <p className="mt-3 text-xs text-muted-foreground truncate">
-                  Source: {videoFile?.name ?? activeJobFileName}
-                </p>
-              )}
-
-              {videoLoadError && (
-                <p className="mt-2 text-xs text-destructive break-all">
-                  {videoLoadError}
+              <p className="mt-3 break-words text-xs text-muted-foreground">
+                Model <code>harp_pose_v11m_prepped/weights/best.pt</code>
+              </p>
+              {predictionDebugSummary?.handBackend && (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {predictionDebugSummary.handBackend === 'spark' && 'Hand tracking on DGX Spark GPU'}
+                  {predictionDebugSummary.handBackend === 'hybrid' && 'Hand tracking on DGX Spark GPU and local CPU'}
+                  {predictionDebugSummary.handBackend === 'local' && (
+                    predictionDebugSummary.handInferenceSec === null
+                      ? 'Hand tracking on local CPU'
+                      : 'Hand tracking on local CPU (Spark fallback)'
+                  )}
+                  {predictionDebugSummary.handBackend === 'disabled' && 'Hand tracking disabled'}
+                  {predictionDebugSummary.handInferenceSec !== null && (
+                    ` · Spark hand inference ${predictionDebugSummary.handInferenceSec.toFixed(1)} s`
+                  )}
                 </p>
               )}
 
               {(outputCodec || inputHasAudioTrack !== null || hasAudioTrack !== null) && (
-                <p className="mt-2 text-xs text-muted-foreground/80">
+                <p className="mt-2 text-xs text-muted-foreground">
                   Output codec: {outputCodec ?? 'unknown'} | Input audio: {inputHasAudioTrack === null ? 'unknown' : inputHasAudioTrack ? 'yes' : 'no'} | Output audio: {hasAudioTrack === null ? 'unknown' : hasAudioTrack ? 'yes' : 'no'}
                 </p>
               )}
 
-              <p className="mt-2 text-xs text-muted-foreground/80">
-                ksy_notes output is preserved for UI integration ({ksyNotes.length} item{ksyNotes.length === 1 ? '' : 's'}) | raw touch events: {touchEvents.length}
+              <p className="mt-2 text-xs text-muted-foreground">
+                KSY notes: {ksyNotes.length} | Raw touch events: {touchEvents.length}
               </p>
-            </div>
+              </>}
+              </div>
+            </section>
           )}
 
-          {/* Results */}
-          <MusicalNotesDisplay isVisible={status === 'complete'} alternatingSlots={alternatingOnOffSlots} />
-
-          {/* Reset button when complete */}
-          {status === 'complete' && (
-            <div className="text-center animate-fade-in" style={{ animationDelay: '1s' }}>
-              <button
-                onClick={() => {
-                  clearActivePredictionJob();
-                  setStatus('idle');
-                  setVideoFile(null);
-                  setPredictedVideoUrl(null);
-                  setKsyNotes([]);
-                  setErrorMessage(null);
-                  setIsProcessing(false);
-                  setVideoLoadError(null);
-                  setOutputCodec(null);
-                  setInputHasAudioTrack(null);
-                  setHasAudioTrack(null);
-                  setTouchEvents([]);
-                  setStrikeResults([]);
-                  setAudioDecisionEvents([]);
-                  setAvStrikeEvents([]);
-                  setAlternatingOnOffSlots(null);
-                  setCurrentVideoTime(0);
-                  setVideoDurationSec(0);
-                  setSelectedEventIndex(null);
-                  setPredictionDebugSummary(null);
-                }}
-                className="glass px-6 py-3 rounded-xl text-sm font-medium hover:bg-primary/10 transition-colors duration-300 glow-primary"
-              >
-                Analyze Another Video
-              </button>
-            </div>
-          )}
+          <div className="flex justify-center">
+            <button type="button" onClick={startOver} className="button-primary">
+              Analyze another video
+            </button>
           </div>
-        </main>
-      </div>
+        </div>}
+      </main>
     </div>
   );
 };

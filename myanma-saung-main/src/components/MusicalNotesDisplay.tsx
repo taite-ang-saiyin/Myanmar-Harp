@@ -1,7 +1,4 @@
-import { Music } from 'lucide-react';
-
 interface MusicalNotesDisplayProps {
-  isVisible: boolean;
   alternatingSlots?: AlternatingOnOffSlotsPayload | null;
 }
 
@@ -100,98 +97,78 @@ const StringMark = ({ value, dotted }: { value: number | null; dotted: boolean }
     <span className="inline-flex items-center gap-1 font-heading text-base font-bold leading-none">
       <span>{value}</span>
       {dotted && value !== 0 ? (
-        <span className="h-1.5 w-1.5 rounded-full bg-cyan-300 shadow-[0_0_8px_rgba(103,232,249,0.6)]" />
+        <span className="size-1.5 rounded-full bg-amber-800"><span className="sr-only">Left hand</span></span>
       ) : null}
     </span>
   );
 };
 
-const MusicalNotesDisplay = ({ isVisible, alternatingSlots }: MusicalNotesDisplayProps) => {
+const MusicalNotesDisplay = ({ alternatingSlots }: MusicalNotesDisplayProps) => {
   const notePairs = buildAlternatingPairs(alternatingSlots);
-  if (!isVisible) return null;
 
   return (
-    <div className="w-full max-w-6xl mx-auto animate-fade-in">
-      {/* Generated Notes */}
-      <div className="glass-strong overflow-hidden rounded-2xl p-4 sm:p-5">
-        <div className="mb-6 flex items-center gap-3">
-          <div className="flex items-center gap-3">
-            <div
-              className="w-10 h-10 rounded-xl flex items-center justify-center"
-              style={{
-                background: 'hsl(var(--gold) / 0.2)',
-              }}
-            >
-              <Music className="w-5 h-5 text-gold" />
-            </div>
-            <div>
-              <h3 className="font-heading text-lg font-bold">Generated Notes</h3>
-              <p className="text-xs text-muted-foreground">Musical notation sequence</p>
-            </div>
-          </div>
-        </div>
+    <section className="glass-strong rounded-[1.75rem] p-4 sm:p-6">
+      <h2 className="mb-3 font-display text-3xl font-medium">Generated notes</h2>
 
-        {notePairs.length > 0 ? (
-          <>
-            <div className="mb-3 flex items-center justify-between gap-3 text-xs text-muted-foreground">
-              <span>Each card = one on/off beat pair</span>
-              <span>Dot on number = left hand involved in that slot</span>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-6 2xl:grid-cols-8">
-              {notePairs.map((pair, i) => {
-                const on = getQuadrantStrings(pair.onBeat);
-                const off = getQuadrantStrings(pair.offBeat);
-                const onBeatIndex = typeof pair.onBeat?.beat_index === 'number' ? pair.onBeat.beat_index : null;
-                const offBeatIndex = typeof pair.offBeat?.beat_index === 'number' ? pair.offBeat.beat_index : null;
-                const label = onBeatIndex !== null || offBeatIndex !== null
-                  ? `${onBeatIndex !== null ? onBeatIndex : '-'} / ${offBeatIndex !== null ? offBeatIndex : '-'}`
-                  : `Pair ${i + 1}`;
-                return (
-                  <div
-                    key={`pair-${i}-${onBeatIndex ?? 'x'}-${offBeatIndex ?? 'y'}`}
-                    className="relative glass rounded-xl p-3"
-                  >
-                    <div className="mb-2 flex items-center justify-between text-[11px] text-muted-foreground">
-                      <span>Pair {i + 1}</span>
-                      <span>{label}</span>
+      {notePairs.length > 0 ? (
+        <>
+          <p className="mb-4 text-sm text-muted-foreground">
+            Each pair shows the onbeat on the left and the offbeat on the right. A dot marks left-hand contact.
+          </p>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
+            {notePairs.map((pair, i) => {
+              const on = getQuadrantStrings(pair.onBeat);
+              const off = getQuadrantStrings(pair.offBeat);
+              const onBeatIndex = typeof pair.onBeat?.beat_index === 'number' ? pair.onBeat.beat_index : null;
+              const offBeatIndex = typeof pair.offBeat?.beat_index === 'number' ? pair.offBeat.beat_index : null;
+              const label = onBeatIndex !== null || offBeatIndex !== null
+                ? `${onBeatIndex !== null ? onBeatIndex : '-'} / ${offBeatIndex !== null ? offBeatIndex : '-'}`
+                : null;
+              return (
+                <div
+                  key={`pair-${i}-${onBeatIndex ?? 'x'}-${offBeatIndex ?? 'y'}`}
+                  className="rounded-xl border border-white/80 bg-white/50 p-2 sm:p-3"
+                >
+                  <div className="mb-2 flex flex-wrap items-center justify-between text-xs text-muted-foreground">
+                    <span>Pair {i + 1}</span>
+                    <span>{label}</span>
+                  </div>
+
+                  <div className="relative h-28 rounded-lg bg-accent/40">
+                    <div className="absolute bottom-1 left-1/2 top-1 border-l border-dashed border-primary/25" />
+                    <div className="absolute left-1 right-1 top-1/2 border-t border-dashed border-primary/25" />
+
+                    <div className="absolute left-2 top-2 flex items-center">
+                      <StringMark value={on.primary} dotted={on.showPrimaryDot} />
+                    </div>
+                    <div className="absolute left-2 bottom-2 flex items-center">
+                      <StringMark value={on.secondary} dotted={on.showSecondaryDot} />
+                    </div>
+                    <div className="absolute right-2 top-2 flex items-center justify-end">
+                      <StringMark value={off.secondary} dotted={Boolean(pair.offBeat?.left_hand_involved && off.secondary !== null)} />
+                    </div>
+                    <div className="absolute right-2 bottom-2 flex items-center justify-end">
+                      <StringMark value={off.primary} dotted={Boolean(pair.offBeat?.left_hand_involved)} />
                     </div>
 
-                    <div className="relative h-28 rounded-lg border border-border/30 bg-black/10">
-                      <div className="absolute left-1/2 top-1 bottom-1 border-l border-dashed border-white/20" />
-                      <div className="absolute top-1/2 left-1 right-1 border-t border-dashed border-white/20" />
-
-                      <div className="absolute left-2 top-2 flex items-center">
-                        <StringMark value={on.primary} dotted={on.showPrimaryDot} />
-                      </div>
-                      <div className="absolute left-2 bottom-2 flex items-center">
-                        <StringMark value={on.secondary} dotted={on.showSecondaryDot} />
-                      </div>
-                      <div className="absolute right-2 top-2 flex items-center justify-end">
-                        <StringMark value={off.secondary} dotted={Boolean(pair.offBeat?.left_hand_involved && off.secondary !== null)} />
-                      </div>
-                      <div className="absolute right-2 bottom-2 flex items-center justify-end">
-                        <StringMark value={off.primary} dotted={Boolean(pair.offBeat?.left_hand_involved)} />
-                      </div>
-
-                      <div className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-[10px] text-white/30">
-                        on | off
-                      </div>
+                    <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full bg-card px-2 py-0.5 text-xs text-muted-foreground">
+                      on | off
                     </div>
                   </div>
-                );
-              })}
-            </div>
-            <div className="mt-4 border-t border-border/30 pt-3 text-[11px] text-muted-foreground">
-              TL=On1, BL=On2, BR=Off1, TR=Off2
-            </div>
-          </>
-        ) : (
-          <div className="rounded-xl border border-border/40 bg-background/20 p-4 text-sm text-muted-foreground">
-            No beat-aligned notes were detected for this video.
+                </div>
+              );
+            })}
           </div>
-        )}
-      </div>
-    </div>
+          <p className="mt-4 text-xs text-muted-foreground">
+            The first strings appear at the top left and bottom right. The other two corners show any second strings.
+          </p>
+        </>
+      ) : (
+        <div className="text-sm text-muted-foreground">
+          No beat-aligned notes were detected for this video.
+        </div>
+      )}
+    </section>
   );
 };
 

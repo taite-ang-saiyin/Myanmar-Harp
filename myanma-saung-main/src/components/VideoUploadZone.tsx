@@ -1,137 +1,69 @@
-import { useState, useCallback, DragEvent, ChangeEvent } from 'react';
-import { FileVideo, UploadCloud, X } from 'lucide-react';
+import { useState } from 'react';
+import { CloudUpload, FileVideo } from 'lucide-react';
+import './analyzer-feedback.css';
 
 interface VideoUploadZoneProps {
   onUpload: (file: File) => void;
-  isProcessing: boolean;
+  onError: (message: string) => void;
 }
 
-const VideoUploadZone = ({ onUpload, isProcessing }: VideoUploadZoneProps) => {
+const VideoUploadZone = ({ onUpload, onError }: VideoUploadZoneProps) => {
   const [isDragOver, setIsDragOver] = useState(false);
-  const [preview, setPreview] = useState<string | null>(null);
-  const [fileName, setFileName] = useState<string | null>(null);
 
-  const handleFile = useCallback((file: File) => {
-    if (file.type.startsWith('video/')) {
-      setFileName(file.name);
-      const url = URL.createObjectURL(file);
-      setPreview(url);
-      onUpload(file);
+  const handleFile = (file?: File) => {
+    if (!file) return;
+    if (!file.type.startsWith('video/')) {
+      onError('Choose a video file, such as an MP4, MOV or WebM recording.');
+      return;
     }
-  }, [onUpload]);
-
-  const handleDrop = useCallback((e: DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setIsDragOver(false);
-    
-    const file = e.dataTransfer.files[0];
-    if (file) handleFile(file);
-  }, [handleFile]);
-
-  const handleDragOver = useCallback((e: DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setIsDragOver(true);
-  }, []);
-
-  const handleDragLeave = useCallback((e: DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setIsDragOver(false);
-  }, []);
-
-  const handleInputChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) handleFile(file);
+    onUpload(file);
   };
 
-  const clearPreview = () => {
-    if (preview) URL.revokeObjectURL(preview);
-    setPreview(null);
-    setFileName(null);
-  };
-
-  if (isProcessing) {
-    return null;
-  }
+  const Icon = isDragOver ? FileVideo : CloudUpload;
 
   return (
-    <div
-      onDrop={handleDrop}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      className="h-full w-full"
+    <label
+      onDrop={(event) => {
+        event.preventDefault();
+        setIsDragOver(false);
+        handleFile(event.dataTransfer.files[0]);
+      }}
+      onDragOver={(event) => {
+        event.preventDefault();
+        setIsDragOver(true);
+      }}
+      onDragLeave={(event) => {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+        setIsDragOver(false);
+      }}
+      data-drag={isDragOver}
+      className={`group analyzer-enter video-drop flex min-h-[19rem] cursor-pointer flex-col items-center justify-center rounded-[1.5rem] border border-dashed px-4 py-10 text-center transition-colors focus-within:ring-2 focus-within:ring-ring sm:min-h-[22rem] ${
+        isDragOver ? 'border-primary bg-accent/60' : 'border-primary/35 bg-white/30 hover:border-primary/60 hover:bg-white/50'
+      }`}
     >
-      <div
-        className={`relative flex h-full min-h-[18rem] flex-col justify-center overflow-hidden rounded-xl border transition-colors duration-300 ${
-          isDragOver ? 'border-cyan-300/70 bg-cyan-300/10' : 'border-white/10 bg-black/20'
-        } ${preview ? 'p-3' : 'p-4 md:p-5'}`}
-      >
-        {preview ? (
-          <div>
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-white">Selected video</p>
-                <p className="truncate text-xs text-muted-foreground">{fileName}</p>
-              </div>
-              <button
-                type="button"
-                onClick={clearPreview}
-                className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-white/80 transition-colors hover:bg-destructive/20"
-              >
-                <X className="h-3.5 w-3.5" />
-                Remove
-              </button>
-            </div>
-            <video
-              src={preview}
-              className="aspect-video w-full rounded-lg border border-white/10 bg-black/40 object-contain"
-              controls
-              muted
-            />
-          </div>
-        ) : (
-          <label
-            className={`group flex h-full cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-4 py-6 text-center transition-colors ${
-              isDragOver
-                ? 'border-cyan-300/80 bg-cyan-300/10'
-                : 'border-white/15 bg-white/5 hover:border-cyan-300/45 hover:bg-white/10'
-            }`}
-          >
-            <input
-              type="file"
-              accept="video/*"
-              onChange={handleInputChange}
-              className="sr-only"
-            />
-
-            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl border border-white/10 bg-white/10">
-              {isDragOver ? (
-                <FileVideo className="h-6 w-6 text-cyan-200" />
-              ) : (
-                <UploadCloud className="h-6 w-6 text-cyan-200" />
-              )}
-            </div>
-
-            <h3 className="text-lg font-semibold text-white">
-              {isDragOver ? 'Release to upload' : 'Choose your performance video'}
-            </h3>
-
-            <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-              Click the button below or drag a video file into this area.
-            </p>
-
-            <span className="mt-4 inline-flex h-10 items-center justify-center rounded-lg bg-cyan-300 px-5 text-sm font-semibold text-slate-950 transition-transform group-hover:-translate-y-0.5">
-              Choose Video
-            </span>
-
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs text-white/55">
-              <span className="rounded-md border border-white/10 bg-black/20 px-2.5 py-1">MP4</span>
-              <span className="rounded-md border border-white/10 bg-black/20 px-2.5 py-1">MOV</span>
-              <span className="rounded-md border border-white/10 bg-black/20 px-2.5 py-1">WEBM</span>
-            </div>
-          </label>
-        )}
-      </div>
-    </div>
+      <input
+        type="file"
+        accept="video/*"
+        aria-label="Choose video"
+        aria-describedby="video-upload-hint"
+        onChange={(event) => {
+          handleFile(event.target.files?.[0]);
+          event.target.value = '';
+        }}
+        className="sr-only"
+      />
+      <span className="glass-strong video-drop-icon mb-6 grid size-[4.5rem] place-items-center rounded-full text-[color:var(--brass)]">
+        <Icon className="size-8" strokeWidth={1.5} aria-hidden="true" />
+      </span>
+      <span key={String(isDragOver)} className="analyzer-enter text-xl font-semibold tracking-tight">
+        {isDragOver ? 'Release to analyze' : 'Drop your video here'}
+      </span>
+      <span className="mt-2 text-sm text-muted-foreground">MP4, MOV or WebM</span>
+      <span className="button-primary mt-6 group-hover:bg-[color:var(--brass)]">Choose video</span>
+      <span id="video-upload-hint" className="mt-4 text-xs text-muted-foreground">
+        Analysis starts automatically.
+      </span>
+    </label>
   );
 };
 

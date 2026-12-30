@@ -1,0 +1,48 @@
+/* Keep the floating navigation in place as the page beneath changes. */
+@view-transition { navigation: auto; }
+
+@media (prefers-reduced-motion: no-preference) {
+  header:has(> .site-nav) { view-transition-name: main-navigation; }
+  ::view-transition-old(root) { animation: page-out .18s ease-in both; }
+  ::view-transition-new(root) { animation: page-in .34s cubic-bezier(.22,.82,.32,1) both; }
+  @keyframes page-out { to { opacity: 0; translate: 0 -5px; } }
+  @keyframes page-in { from { opacity: 0; translate: 0 9px; } }
+
+  :is(.button-primary, .button-glass) {
+    transition: background-color .2s, box-shadow .24s, translate .22s, transform .28s cubic-bezier(.18, .96, .36, 1.4);
+  }
+  :is(.button-primary, .button-glass):not(:disabled):active {
+    transform: scale(.965);
+    transition-duration: .1s;
+    --button-depth: 0 2px 6px #37170447;
+    --glass-depth: 0 1px 5px #411d071c;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    :is(.button-primary, .button-glass):hover:not(:disabled, :active) { translate: 0 -2px; }
+    .button-primary:hover:not(:disabled) {
+      --button-depth: 0 2px 4px #411d071a, 0 12px 24px -7px #57290573;
+    }
+    .button-glass:hover:not(:disabled) {
+      --glass-depth: 0 8px 19px -5px rgb(74 36 7 / 24%);
+    }
+  }
+
+  /* The page heading recedes as the next section enters. */
+  @supports (animation-timeline: view()) {
+    .hero { view-timeline-name: --hero-exit; }
+    .hero-content {
+      animation: hero-exit linear both;
+      animation-timeline: --hero-exit;
+      animation-range: exit 0% exit 65%;
+    }
+    @keyframes hero-exit {
+      from { translate: 0 0; opacity: 1; }
+      to { translate: 0 -3.5rem; opacity: .25; }
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none; }
+}

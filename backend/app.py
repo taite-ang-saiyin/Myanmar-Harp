@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -55,6 +55,7 @@ CACHE_OUTPUT_PATH_KEYS = (
 )
 CACHE_SIGNATURE_PATHS = (
     PROJECT_DIR / "app.py",
+    PROJECT_DIR / "dataset.py",
     PROJECT_DIR / "post_processing.py",
     REPO_DIR / "src" / "pipeline" / "run.py",
     REPO_DIR / "src" / "pipeline" / "config.py",
@@ -75,6 +76,7 @@ CACHE_SIGNATURE_PATHS = (
 if str(REPO_DIR) not in sys.path:
     sys.path.insert(0, str(REPO_DIR))
 
+from backend import dataset
 from backend.remote_yolo import (
     RemoteYoloError,
     read_remote_yolo_health,
@@ -890,13 +892,14 @@ def _build_cache_code_signatures() -> dict[str, str | None]:
 
 async def _build_request_cache_key(
     *,
-    video_bytes: bytes,
+    video_bytes: bytes = b"",
+    video_sha256: str | None = None,
     audio_bytes: bytes | None,
     request_options: dict[str, Any],
 ) -> tuple[str, dict[str, Any]]:
     metadata = {
         "schema_version": int(CACHE_SCHEMA_VERSION),
-        "video_sha256": _sha256_bytes(video_bytes),
+        "video_sha256": video_sha256 or _sha256_bytes(video_bytes),
         "audio_sha256": (_sha256_bytes(audio_bytes) if audio_bytes is not None else None),
         "request_options": _normalize_cache_value(request_options),
         "code_signatures": _build_cache_code_signatures(),
@@ -914,6 +917,8 @@ async def _build_request_cache_key(
             and request_options.get("hand_pipeline_enabled") is not False
         ):
             metadata["spark_hand_model_id"] = remote_hand_model_id(health, metadata["spark_yolo_transport"])
+    else:
+        metadata["model_sha256"] = await run_in_threadpool(_sha256_file_optional, BEST_MODEL_PATH)
     cache_key = hashlib.sha256(
         json.dumps(metadata, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     ).hexdigest()
@@ -1441,6 +1446,7 @@ def _run_prediction_from_saved_video(
     audio_decision_mode: str | None = None,
     enable_debug_report: bool = True,
     audio_input_path: Path | None = None,
+    job_id: str | None = None,
 ) -> dict[str, object]:
     pipeline_started_at = time.perf_counter()
     if not remote_yolo_enabled() and not BEST_MODEL_PATH.exists():
@@ -1471,7 +1477,12 @@ def _run_prediction_from_saved_video(
         from backend.post_processing import detect_audio_tag, detect_video_codec_tag, run_video_predict, transcode_to_h264
 
         input_has_audio_track = bool(detect_audio_tag(upload_path))
+        def report_progress(processed: int, total: int) -> None:
+            if job_id:
+                _update_prediction_job(job_id, frames_processed=processed, frames_total=total)
+
         result = run_video_predict(
+            progress_callback=report_progress,
             tag="best",
             model_path=BEST_MODEL_PATH,
             video_path=upload_path,
@@ -1512,6 +1523,8 @@ def _run_prediction_from_saved_video(
         "pipeline_config_path": str(PIPELINE_CONFIG_PATH) if PIPELINE_CONFIG_PATH.exists() else None,
     }
     if enable_strike_decision:
+        if job_id:
+            _update_prediction_job(job_id, stage="checking_strikes")
         strike_started_at = time.perf_counter()
         try:
             decide_touch_events, import_err = _import_strike_symbol(
@@ -1759,6 +1772,8 @@ def _run_prediction_from_saved_video(
         ),
     )
 
+    if job_id:
+        _update_prediction_job(job_id, stage="analyzing_audio")
     av_inference = _run_audio_fusion_postprocess_safe(
         upload_path=upload_path,
         result=result,
@@ -1932,6 +1947,20 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/api/dataset")
+def get_dataset(request: Request) -> dict[str, Any]:
+    return {"videos": dataset.list_videos(request), "model_ready": remote_yolo_enabled() or BEST_MODEL_PATH.is_file()}
+
+
+@app.get("/api/dataset/{video_id}/thumbnail")
+def get_thumbnail(request: Request, video_id: str) -> Response:
+    return Response(
+        dataset.thumbnail(request, video_id),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=3600", "Cross-Origin-Resource-Policy": "same-site"},
+    )
+
+
 def _prediction_request_options(
     *,
     expected_strings: int,
@@ -2003,11 +2032,18 @@ def _prediction_job_worker(
     audio_enabled: bool | None,
     audio_decision_mode: str | None,
     enable_debug_report: bool,
+    recording: dataset.Recording | None = None,
+    start_sec: float = 0,
+    clip_seconds: float | None = None,
 ) -> None:
-    _update_prediction_job(job_id, status="processing", stage="running_prediction")
     started_at = time.perf_counter()
     try:
+        if recording:
+            _update_prediction_job(job_id, status="processing", stage="preparing_clip")
+            dataset.prepare_clip(recording, upload_path, start_sec, clip_seconds)
+        _update_prediction_job(job_id, status="processing", stage="running_prediction")
         response = _run_prediction_from_saved_video(
+            job_id=job_id,
             base_url=base_url,
             upload_path=upload_path,
             expected_strings=expected_strings,
@@ -2051,6 +2087,9 @@ def _prediction_job_worker(
             traceback=traceback.format_exc(),
             elapsed_sec=round(float(time.perf_counter() - started_at), 3),
         )
+    finally:
+        if recording:
+            upload_path.unlink(missing_ok=True)
 
 
 @app.get("/api/jobs/{job_id}")
@@ -2061,6 +2100,9 @@ def get_prediction_job(job_id: str) -> dict[str, Any]:
 @app.post("/api/jobs/predict-video")
 async def start_predict_video_job(
     request: Request,
+    dataset_id: str | None = None,
+    start_sec: float = 0,
+    clip_seconds: float | None = None,
     expected_strings: int = 16,
     enable_hand_tracking: bool = True,
     draw_hand_labels: bool = False,
@@ -2077,16 +2119,7 @@ async def start_predict_video_job(
     if not remote_yolo_enabled() and not BEST_MODEL_PATH.exists():
         raise HTTPException(status_code=500, detail=f"Model not found: {BEST_MODEL_PATH}")
 
-    content_type = request.headers.get("content-type", "")
-    if content_type and not content_type.startswith("video/") and "application/octet-stream" not in content_type:
-        raise HTTPException(status_code=400, detail="Only video uploads are supported.")
-
-    file_name = request.headers.get("x-file-name", "upload.mp4")
-    extension = Path(file_name).suffix.lower() or ".mp4"
-    payload = await request.body()
-    if not payload:
-        raise HTTPException(status_code=400, detail="Empty request body.")
-
+    job_id = uuid4().hex
     base_url = str(request.base_url).rstrip("/")
     request_options = _prediction_request_options(
         expected_strings=expected_strings,
@@ -2103,16 +2136,47 @@ async def start_predict_video_job(
         enable_debug_report=enable_debug_report,
         audio_input=False,
     )
-    cache_key, cache_metadata = await _build_request_cache_key(
-        video_bytes=payload,
-        audio_bytes=None,
-        request_options=request_options,
-    )
-    job_id = uuid4().hex
+    recording = None
+    if dataset_id is not None:
+        recording = await run_in_threadpool(dataset.select_clip, request, dataset_id, start_sec, clip_seconds)
+        file_name = recording.path.name
+        upload_path = UPLOAD_DIR / f"{job_id}.mp4"
+        request_options.update(dataset_id=recording.id, start_sec=start_sec, clip_seconds=clip_seconds)
+        fingerprint = recording.id
+    else:
+        content_type = request.headers.get("content-type", "")
+        if content_type and not content_type.startswith("video/") and "application/octet-stream" not in content_type:
+            raise HTTPException(400, "Only video uploads are supported.")
+        file_name = request.headers.get("x-file-name", "upload.mp4")
+        extension = Path(file_name).suffix.lower()
+        if not extension[1:].isalnum() or len(extension) > 10:
+            extension = ".mp4"
+        upload_path = UPLOAD_DIR / f"{job_id}{extension}"
+        digest = hashlib.sha256()
+        try:
+            with upload_path.open("wb") as buffer:
+                async for chunk in request.stream():
+                    digest.update(chunk)
+                    buffer.write(chunk)
+                if not buffer.tell():
+                    raise HTTPException(400, "Empty request body.")
+        except BaseException:
+            upload_path.unlink(missing_ok=True)
+            raise
+        fingerprint = digest.hexdigest()
+
+    try:
+        cache_key, cache_metadata = await _build_request_cache_key(
+            video_sha256=fingerprint, audio_bytes=None, request_options=request_options,
+        )
+    except BaseException:
+        upload_path.unlink(missing_ok=True)
+        raise
     now = time.time()
 
     cached_response = _load_cached_response(base_url, cache_key)
     if cached_response is not None:
+        upload_path.unlink(missing_ok=True)
         with PREDICTION_JOBS_LOCK:
             PREDICTION_JOBS[job_id] = {
                 "job_id": job_id,
@@ -2126,10 +2190,6 @@ async def start_predict_video_job(
                 "result": cached_response,
             }
         return _job_snapshot(job_id)
-
-    upload_path = UPLOAD_DIR / f"{job_id}{extension}"
-    with upload_path.open("wb") as buffer:
-        buffer.write(payload)
 
     with PREDICTION_JOBS_LOCK:
         PREDICTION_JOBS[job_id] = {
@@ -2148,6 +2208,9 @@ async def start_predict_video_job(
     worker = Thread(
         target=_prediction_job_worker,
         kwargs={
+            "recording": recording,
+            "start_sec": start_sec,
+            "clip_seconds": clip_seconds,
             "job_id": job_id,
             "base_url": base_url,
             "upload_path": upload_path,
