@@ -97,7 +97,7 @@ export default function PerformanceTimeline({ events, active, duration, time, on
               type="button"
               aria-current={active === index ? 'true' : undefined}
               onClick={() => onSeek(event.event_time)}
-              className="timeline-event flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-2 text-left text-xs transition-colors hover:bg-white/50 focus-visible:-outline-offset-2 aria-current:border-white"
+              className="timeline-event flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-2 text-left text-xs transition-colors hover:bg-white/40 focus-visible:-outline-offset-2 aria-current:border-primary/5"
             >
               <span className={`size-2 shrink-0 rounded-full ${color}`} />
               <span className="flex-1">

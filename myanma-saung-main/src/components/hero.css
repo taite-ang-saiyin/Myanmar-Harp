@@ -252,23 +252,11 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .hero-content > *, .hero-player > div {
-    animation: arrive 720ms cubic-bezier(.16, .8, .32, 1) backwards;
-  }
-  .hero-content h1 { animation-delay: 85ms; }
-  .hero h1 em { animation: arrive 820ms 160ms cubic-bezier(.16, .8, .32, 1) backwards; }
   .hero h1 em::before, .hero h1 em::after { animation: draw-underline 800ms 440ms ease-out backwards; }
-  .hero-copy { animation-delay: 220ms; }
-  .hero-actions { animation-delay: 290ms; }
-  .hero-player > div { animation-delay: 360ms; }
   .hero-kicker svg path { animation: draw-petal 1150ms ease-out backwards; }
   @keyframes draw-underline { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
   @keyframes draw-petal {
     from { stroke-dasharray: 120; stroke-dashoffset: 120; }
     to { stroke-dasharray: 120; stroke-dashoffset: 0; }
-  }
-  @keyframes arrive {
-    from { opacity: 0; transform: translateY(18px); filter: blur(4px); }
-    to { opacity: 1; transform: translateY(0); filter: blur(0); }
   }
 }

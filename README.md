@@ -82,7 +82,7 @@ To run only the showcase, use `npm start --prefix saung-showcase`. It has its ow
 
 From the repository root, start or relaunch the configured app in PowerShell with `.\launch-local.ps1 -Open`. This opens [the analyzer](http://127.0.0.1:8080/analyzer) and starts any missing services on the local machine. Running services are reused. The launcher gives the backend access to the sibling `..\Dataset` folder if present. Startup logs are in `.run-logs\`.
 
-The launcher uses the repository's `.venv` if Uvicorn is installed there, then checks for the existing `harp_yolo` environment under `$HOME\anaconda3\envs`. The Dataset tab lists the readable recordings in the folder. Select a recording, drag the start time for a five-second test, or choose Full recording. Click Analyze video. The backend prepares a temporary copy at up to 1280 × 720 and 60 fps, and keeps the original untouched. Results are cached locally. Use Upload video for other files at their original resolution.
+The launcher uses the repository's `.venv` if Uvicorn is installed there, then checks for the existing `harp_yolo` environment under `$HOME\anaconda3\envs`. Drag an MP4, MOV or WebM file into the analyzer or use **Choose video** to select a file, including one from your Dataset folder. Analysis starts automatically and uses the full recording. Results are cached locally.
 
 On a fresh checkout, install Python 3.11 and Node.js, then put the trained model at `harp_pose_v11m_prepped\weights\best.pt`. For an NVIDIA GPU with a CUDA 12.8 compatible driver, run these commands once in PowerShell before launching.
 

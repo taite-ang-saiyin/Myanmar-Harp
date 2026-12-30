@@ -319,7 +319,7 @@ export default function GroundTruth() {
       <WorkspaceBackground />
       <SiteNav />
       <main className="relative z-10 mx-auto max-w-7xl space-y-5 px-4 pb-16 pt-[104px] sm:px-6 md:pt-32">
-        <header className="flex flex-wrap items-center justify-between gap-4 pb-1">
+        <header data-reveal="entry" className="flex flex-wrap items-center justify-between gap-4 pb-1">
           <div>
             <Link to="/analyzer" className="mb-3 inline-flex items-center gap-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground">
               <ArrowLeft size={16} /> Back to analyzer
@@ -333,7 +333,7 @@ export default function GroundTruth() {
         <div role="status" className={status ? "glass rounded-2xl px-4 py-3 text-sm" : "sr-only"}>{status}</div>
         {error && <p role="alert" className="rounded-2xl border border-amber-700/25 bg-amber-50/90 px-4 py-3 text-sm text-amber-950">{error}</p>}
         <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_368px]">
-          <section className={"glass min-w-0 overflow-hidden rounded-3xl" + (file ? "" : " flex flex-col self-stretch")} aria-label="Video player">
+          <section data-reveal="entry" className={"glass min-w-0 overflow-hidden rounded-3xl" + (file ? "" : " flex flex-col self-stretch")} aria-label="Video player">
             {file && <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 text-sm">
               <p className="break-all font-medium">{file.name}</p>
               {ready && <p className="font-mono text-xs text-muted-foreground">{media.width} × {media.height} · {seconds(media.duration)}</p>}
@@ -433,7 +433,7 @@ export default function GroundTruth() {
             </div>
           </section>
 
-          <section className={card + " space-y-4 p-4 sm:p-5"}>
+          <section data-reveal="entry" className={card + " space-y-4 p-4 sm:p-5"}>
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-lg font-semibold tracking-tight">{editing ? "Edit annotation" : "New annotation"}</h2>
               <button type="button" className={button} onClick={resetDraft}>{editing ? "Cancel" : "Clear"}</button>
@@ -479,7 +479,7 @@ export default function GroundTruth() {
           </section>
         </div>
 
-        <section className={card + " overflow-hidden"}>
+        <section data-reveal="entry" className={card + " overflow-hidden"}>
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-primary/10 p-4 sm:px-5">
             <h2 className="text-lg font-semibold tracking-tight">Saved annotations <span className="ml-1 rounded-full bg-primary/10 px-2.5 py-1 text-sm font-medium tabular-nums">{events.length}</span></h2>
             {file && <div className="flex flex-wrap gap-2">

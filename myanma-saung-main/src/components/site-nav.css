@@ -20,12 +20,13 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .site-nav[data-optic="bar"] { transition: background-color .32s; }
   .site-section-link { transition: color 160ms, font-weight 200ms; }
   .site-menu[data-state] {
     transform-origin: var(--radix-dropdown-menu-content-transform-origin);
     --expand-time: .43s;
     --contract-time: .17s;
-    --collapsed: translateY(-6px) scale(.73, .52);
+    --collapsed: translateY(-1.7rem) scale(.9, 1.05);
   }
 }
 

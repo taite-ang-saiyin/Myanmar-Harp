@@ -4,6 +4,7 @@ A standalone exhibition of two faculty projects about Myanmar’s saung-gauk. Th
 
 ## Explore the exhibition
 
+- Hover over the harp or hold a finger on it to magnify the carving and strings. On wider screens, drag the glass selection across the navigation and release it on a section. Each link also works with a click or the keyboard.
 - Select the plus signs on the harp to learn about its neck, strings and soundbox. **Listen** plays the performance audio. **Watch demo** opens the ten-second annotated clip.
 - Drag the divider or use the arrow keys to compare the original frame with the analyzer overlay. Home and End show either image on its own.
 - In **Website tour**, select a step or use the arrows to see the upload screen, timeline and analysis details. Open any screenshot and select **Full size** to read it at its original resolution. Press Escape to close the preview.
@@ -21,6 +22,8 @@ The showcase needs no connection to the analyzer for playback. The **Visit websi
 - **Partner faculty** — Fill in the `partner` object at the top of [public/showcase.js](public/showcase.js). The `faculty`, `project` and `description` fields control the displayed introduction. A complete HTTP or HTTPS address in `website` enables **Visit website** in the partner section and in the image preview. A blank or invalid address keeps the destination inactive.
 
 For independent hosting, publish the contents of `public/` together with their existing directory structure. The preview server, tests and this guide can stay on your computer.
+
+Both sites use the same styles, optical filters and motion code in [public/liquid](public/liquid/). The React build imports these files directly. Keep the two directories together when building the main website. The static showcase works on its own. Reduced motion disables the magnifier and spring effects.
 
 ## Media and credits
 

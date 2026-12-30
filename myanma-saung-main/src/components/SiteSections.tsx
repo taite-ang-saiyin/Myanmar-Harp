@@ -8,7 +8,7 @@ const steps = [
   {
     title: 'Choose a recording',
     image: 'A seated musician with the full harp in view',
-    detail: 'Pick a video from Dataset or upload your own. For a first test, choose five seconds with clear audio and a good view of both hands.',
+    detail: 'Drop a performance video onto the analyzer or choose a file from your device. For a first test, use a short clip with clear audio and a good view of both hands.',
   },
   {
     title: 'Locate the strings',
@@ -41,7 +41,7 @@ const team = [
 ];
 
 const Architecture = () => (
-  <Accordion type="single" collapsible className="glass mt-8 rounded-3xl px-5 md:px-8">
+  <Accordion data-reveal="" type="single" collapsible className="glass mt-8 rounded-3xl px-5 md:px-8">
     <AccordionItem value="architecture" className="border-0">
       <AccordionTrigger className="gap-3 py-6 text-left font-display text-2xl font-medium leading-tight tracking-tight hover:no-underline sm:text-[1.75rem]">
         System architecture and tools
@@ -87,12 +87,15 @@ const Architecture = () => (
 );
 
 const Workflow = () => {
-  const [step, setStep] = useState(0);
-  const move = (delta: number) => setStep(current => (current + delta + steps.length) % steps.length);
+  const [{ step, direction }, setSlide] = useState({ step: 0, direction: 1 });
+  const move = (delta: number) => setSlide(current => ({
+    step: (current.step + delta + steps.length) % steps.length,
+    direction: Math.sign(delta),
+  }));
 
   return (
     <section id="workflow" aria-labelledby="workflow-title" className="home-section">
-      <div className="mb-8 flex flex-wrap items-end justify-between gap-5 md:mb-12">
+      <div data-reveal="" className="mb-8 flex flex-wrap items-end justify-between gap-5 md:mb-12">
         <div>
           <p className="eyebrow">Workflow</p>
           <h2 className="home-heading" id="workflow-title">From a pluck to <em>a note</em></h2>
@@ -102,12 +105,12 @@ const Workflow = () => {
         </a>
       </div>
       <div className="grid items-center gap-6 lg:grid-cols-[1.15fr_1fr] lg:gap-12">
-        <figure className="glass workflow-still">
-          <div className="relative aspect-[16/10] overflow-hidden bg-stone-800">
+        <figure data-reveal="" className="glass workflow-still">
+          <div className="relative aspect-[16/10] overflow-hidden" data-slide={step} data-direction={direction}>
             {steps.map(({ image }, i) => (
               <img
                 key={image}
-                className={`absolute inset-0 size-full object-cover transition-opacity duration-500 ${i === step ? 'opacity-100' : 'opacity-0'}`}
+                className={`absolute inset-0 size-full object-cover ${i === step ? 'opacity-100' : 'opacity-0'}`}
                 loading="lazy"
                 alt={i === step ? image : ''}
                 width="1280"
@@ -139,7 +142,7 @@ const Workflow = () => {
           </div>
         </figure>
 
-        <Accordion type="single" value={String(step)} onValueChange={value => setStep(Number(value))}>
+        <Accordion data-reveal="" type="single" value={String(step)} onValueChange={value => move(Number(value) - step)}>
           {steps.map(({ title, detail }, index) => (
             <AccordionItem className="workflow-step" value={String(index)} key={title}>
               <AccordionTrigger className="gap-2 text-left text-base font-semibold tracking-[-.022em] hover:text-[var(--brass)] hover:no-underline sm:text-lg">
@@ -167,14 +170,14 @@ const SiteSections = () => (
       <Workflow />
 
       <section id="about" aria-labelledby="about-title" className="home-section grid gap-9 border-t border-primary/15 lg:grid-cols-[.85fr_1.15fr] lg:gap-16">
-        <div>
+        <div data-reveal="">
           <p className="eyebrow">About</p>
           <h2 className="home-heading" id="about-title">The <em>team</em></h2>
           <p className="mt-5 max-w-md leading-relaxed text-muted-foreground sm:text-[1.0625rem]">
             We study how to transcribe Myanmar harp performances. Our work brings together computer vision, audio analysis, and the musical judgment of the player.
           </p>
         </div>
-        <dl className="glass team-list">
+        <dl data-reveal="" className="glass team-list">
           {team.map(([name, role]) => (
             <div key={name} className="grid items-center gap-1 py-5 sm:grid-cols-[2fr_3fr] sm:gap-5">
               <dt className="font-semibold">{name}</dt>
@@ -186,7 +189,7 @@ const SiteSections = () => (
     </div>
 
     <section id="contact" aria-labelledby="contact-title" className="home-contact">
-      <div className="mx-auto w-[89%] max-w-[1200px]">
+      <div data-reveal="" className="mx-auto w-[89%] max-w-[1200px]">
         <p className="eyebrow">Contact</p>
         <h2 className="home-heading" id="contact-title">Get in <em>touch</em></h2>
         <p className="mb-7 mt-4 max-w-sm leading-7 text-white/85">

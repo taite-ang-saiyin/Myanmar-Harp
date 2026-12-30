@@ -10,6 +10,10 @@
   <link rel="preload" as="font" type="font/woff2" href="./assets/fonts/cormorant-garamond-latin-wght-normal.woff2" crossorigin>
   <link rel="preload" as="font" type="font/woff2" href="./assets/fonts/cormorant-garamond-latin-wght-italic.woff2" crossorigin>
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./liquid/glass.css">
+  <script src="./liquid/optics.js" defer></script>
+  <script src="./liquid/motion.js" defer></script>
+  <script src="./liquid/slides.js" defer></script>
   <script src="./showcase.js" defer></script>
 </head>
 <body>
@@ -29,8 +33,8 @@
   <header class="masthead">
     <div class="bar glass">
       <a class="brand" href="#overview"><img src="./assets/uit.png" alt="University of Information Technology" width="621" height="556">Saung Showcase</a>
-      <nav aria-label="Showcase" id="navigation">
-        <span class="lens" aria-hidden="true"></span>
+      <nav aria-label="Showcase" id="navigation" data-liquid-nav>
+        <span class="lens glass-lens" aria-hidden="true"></span>
         <a href="#overview" aria-current="location">Overview</a>
         <a href="#analyzer">Harp Analyzer</a>
         <a href="#tour">Website tour</a>
@@ -53,8 +57,8 @@
 
   <main>
     <section class="hero" id="overview" aria-labelledby="headline">
-      <div class="scene">
-        <img src="./assets/saung-bagan.webp" fetchpriority="high" width="1672" height="941" alt="A red and gold saung-gauk overlooking the temples of Bagan">
+      <div class="scene" data-loupe="showcase">
+        <img src="./assets/saung-bagan.webp" draggable="false" fetchpriority="high" width="1672" height="941" alt="A red and gold saung-gauk overlooking the temples of Bagan">
         <!-- Share the photograph's coordinate system. Each taut course runs from a bridge pin to the neck. -->
         <svg class="silk" viewBox="0 0 1672 941" preserveAspectRatio="none" fill="none" aria-hidden="true">
           <defs>
@@ -123,8 +127,8 @@
     </section>
 
     <article id="analyzer" aria-labelledby="analyzer-title">
-      <div class="project wrap reveal">
-        <div class="project-copy">
+      <div class="project wrap">
+        <div class="project-copy" data-reveal>
           <p class="eyebrow"><span class="index">01</span> Faculty of Computer Science</p>
           <h2 id="analyzer-title">Myanmar Harp <em>Analyzer</em></h2>
           <p class="copy">Which string did the player just pluck? Our website follows the player’s fingertips and compares string movement with the sound in the recording. You can replay each moment and check the estimated notes by ear.</p>
@@ -133,17 +137,19 @@
             <button class="secondary glass" data-open="demo"><svg class="icon" aria-hidden="true"><use href="#play"/></svg>Play 10s demo</button>
           </div>
         </div>
-        <figure class="comparison glass">
+        <figure class="comparison glass" data-reveal>
           <div class="compare">
             <img loading="lazy" src="./assets/tracked.webp" width="1280" height="720" alt="Blue lines trace the strings and colored markers follow the player’s hands">
             <img loading="lazy" class="original" src="./assets/original.webp" width="1280" height="720" alt="The same moment without tracking marks">
             <span class="tag before">Original</span><span class="tag after">Analyzed</span>
             <input type="range" id="split" min="0" max="100" value="36" aria-label="Amount of original image shown" aria-describedby="compare-hint">
-            <span class="divider" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5"/></svg></span>
+            <span class="divider" aria-hidden="true">
+              <span class="grip"><svg class="icon" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5"/></svg><span></span></span>
+            </span>
           </div>
           <figcaption id="compare-hint"><span>Drag to compare</span><span>8.46 s &nbsp; / &nbsp; Frame 203</span></figcaption>
         </figure>
-        <div class="results glass">
+        <div class="results glass" data-reveal>
           <div>
             <h3>Inside the sample</h3>
             <p>At 8.46 seconds, the analyzer flags a possible touch on string 16. A finger can rest on a string without sounding a note.</p>
@@ -157,13 +163,13 @@
       </div>
 
       <section class="tour" id="tour" aria-labelledby="tour-title">
-        <div class="wrap tour-layout reveal">
-          <div class="steps">
+        <div class="wrap tour-layout">
+          <div class="steps" data-reveal>
             <p class="eyebrow"><svg class="lotus icon" aria-hidden="true"><use href="#lotus"/></svg>Website tour</p>
             <h2 id="tour-title">How it <em>works</em></h2>
             <div class="step">
               <h3><button aria-expanded="true" aria-controls="choose-copy"><span>01</span><span>Choose a video</span></button></h3>
-              <div class="description" id="choose-copy"><p>Upload an MP4, MOV or WebM file, or pick a clip from the local Dataset. A clear view of both hands and the strings helps the analyzer follow the performance.</p></div>
+              <div class="description" id="choose-copy"><p>Drop an MP4, MOV or WebM recording onto the analyzer or choose a file from your device. A clear view of both hands and the strings helps the analyzer follow the performance.</p></div>
             </div>
             <div class="step">
               <h3><button aria-expanded="false" aria-controls="timeline-copy"><span>02</span><span>Explore the timeline</span></button></h3>
@@ -174,9 +180,9 @@
               <div class="description" id="details-copy" aria-hidden="true"><p>Open Analysis details to compare touch times with pitch estimates from the audio. Check uncertain moments against the recording and download the annotated video to keep.</p></div>
             </div>
           </div>
-          <div class="screens glass">
+          <div class="screens glass" data-reveal>
             <button class="screen" data-open="screen" aria-label="Enlarge the current website screen">
-              <img loading="lazy" src="./assets/tour-choose.webp" width="1220" height="880" alt="Upload screen with Dataset and Upload video options">
+              <img loading="lazy" src="./assets/tour-choose.webp" width="1220" height="880" alt="Analyzer upload screen with a drop area and Choose video button">
               <img loading="lazy" src="./assets/tour-timeline.webp" width="1220" height="880" alt="Annotated performance at 8.46 seconds with an interactive timeline" aria-hidden="true">
               <img loading="lazy" src="./assets/tour-details.webp" width="1220" height="774" alt="Analysis details showing touch times and audio estimates for the same recording" aria-hidden="true">
               <span class="zoom"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg></span>
@@ -190,14 +196,14 @@
         </div>
       </section>
 
-      <section id="team" class="wrap team reveal" aria-labelledby="team-title">
-        <div>
+      <section id="team" class="wrap team" aria-labelledby="team-title">
+        <div data-reveal>
           <p class="eyebrow"><svg class="lotus icon" aria-hidden="true"><use href="#lotus"/></svg>Faculty of Computer Science</p>
           <h2 id="team-title">Behind the <em>project</em></h2>
           <p class="copy">Our five-person team studies how to transcribe saung performances. We bring together hand tracking, string vibration and pitch analysis so musicians can check the results for themselves.</p>
           <a class="text-action" data-main>Visit the project website <svg class="icon" aria-hidden="true"><use href="#out"/></svg></a>
         </div>
-        <dl class="members glass">
+        <dl class="members glass" data-reveal>
           <div><dt>Hsu Sandy Hnin</dt><dd>Data labeling and model training</dd></div>
           <div><dt>Phyu Sin Thant</dt><dd>Data labeling, model review and video processing</dd></div>
           <div><dt>Kaung Khant Ko</dt><dd>Interface, labeling, vibration analysis, audio and JSON output</dd></div>
@@ -209,8 +215,8 @@
 
     <article id="partner" aria-labelledby="partner-title">
       <img loading="lazy" src="./assets/gilded-saung.webp" width="1672" height="941" alt="Gold carving, lacquer and silk tassels on the harp">
-      <div class="wrap reveal">
-        <div class="partner-info glass">
+      <div class="wrap">
+        <div class="partner-info glass" data-reveal>
           <p class="eyebrow"><span class="index">02</span><span id="partner-faculty">Partner faculty</span></p>
           <h2 id="partner-title">Saung Project</h2>
           <p class="copy" id="partner-summary">A second faculty will share its work on the saung-gauk here. Project details are coming soon.</p>

@@ -17,7 +17,6 @@ const masthead = $('.masthead');
 const menu = $('.menu');
 const navigation = $('#navigation');
 const desktop = matchMedia('(min-width: 1001px)');
-const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const links = all('nav a');
 const sections = links.map(link => $(link.hash));
 
@@ -63,103 +62,7 @@ masthead.addEventListener('focusout', event => {
 });
 desktop.addEventListener('change', () => setMenu(false));
 
-// A single glass lens follows the pointer, keyboard focus or current section.
-// Integrate the damped spring analytically so a reversal keeps the current
-// position and velocity, independent of the display's refresh rate.
-function spring(value) {
-  return {
-    value, target: value, velocity: 0,
-    advance(dt) {
-      const rate = 24;
-      const decay = Math.exp(-rate * dt);
-      const offset = this.value - this.target;
-      const impulse = (this.velocity + rate * offset) * dt;
-      this.value = this.target + (offset + impulse) * decay;
-      this.velocity = (this.velocity - rate * impulse) * decay;
-      if (Math.abs(this.value - this.target) < .08 && Math.abs(this.velocity) < 2) {
-        this.value = this.target;
-        this.velocity = 0;
-      }
-    },
-    get moving() { return this.velocity !== 0 || this.target !== this.value; },
-  };
-}
-
-const lens = $('.lens');
-const center = spring(0);
-const width = spring(100);
-let lensFrame = 0;
-let lastFrame = 0;
 let currentSection = 0;
-let hovered, focused;
-
-function drawLens() {
-  // Let the leading edge pull ahead, then regain the circular ends at rest.
-  const stretch = Math.min(.34, Math.abs(center.velocity) * .00013);
-  const length = width.value * (1 + stretch);
-  const x = center.value - length / 2;
-  lens.style.transform = 'translate3d(' + x + 'px,0,0) scale(' + length / 100 + ',' + (1 - stretch * .29) + ')';
-}
-function moveLens(time) {
-  const dt = Math.max(0, (time - lastFrame) / 1000);
-  lastFrame = time;
-  center.advance(dt);
-  width.advance(dt);
-  drawLens();
-  lensFrame = center.moving || width.moving ? requestAnimationFrame(moveLens) : 0;
-}
-function positionLens(snap = false) {
-  if (!desktop.matches) {
-    cancelAnimationFrame(lensFrame);
-    lensFrame = 0;
-    hovered = focused = null;
-    return;
-  }
-  const target = focused || hovered || links[currentSection];
-  width.target = target.offsetWidth;
-  center.target = target.offsetLeft + width.target / 2;
-  if (snap || reduceMotion.matches) {
-    cancelAnimationFrame(lensFrame);
-    lensFrame = 0;
-    center.value = center.target;
-    width.value = width.target;
-    center.velocity = width.velocity = 0;
-    drawLens();
-  } else if (!lensFrame && (center.moving || width.moving)) {
-    lastFrame = performance.now();
-    lensFrame = requestAnimationFrame(moveLens);
-  }
-}
-for (const link of links) {
-  link.addEventListener('pointerenter', event => {
-    if (event.pointerType === 'touch') return;
-    focused = null;
-    hovered = link;
-    positionLens();
-  });
-  link.addEventListener('focus', () => {
-    if (link.matches(':focus-visible')) {
-      focused = link;
-      hovered = null;
-      positionLens();
-    }
-  });
-}
-navigation.addEventListener('focusout', event => {
-  if (!navigation.contains(event.relatedTarget)) {
-    focused = null;
-    positionLens();
-  }
-});
-navigation.addEventListener('pointerleave', () => {
-  hovered = null;
-  positionLens();
-});
-new ResizeObserver(() => positionLens(true)).observe(navigation);
-reduceMotion.addEventListener('change', () => positionLens(true));
-desktop.addEventListener('change', () => positionLens(true));
-positionLens(true);
-
 let scrollFrame = 0;
 function updateNav() {
   scrollFrame = 0;
@@ -171,7 +74,6 @@ function updateNav() {
   links[currentSection].removeAttribute('aria-current');
   links[active].setAttribute('aria-current', 'location');
   currentSection = active;
-  positionLens();
 }
 window.addEventListener('scroll', () => {
   if (!scrollFrame) scrollFrame = requestAnimationFrame(updateNav);
@@ -203,9 +105,11 @@ document.addEventListener('keydown', event => {
 // The same native range input handles dragging, touch, Home, End and arrow keys.
 const slider = $('#split');
 const comparison = $('.compare');
+const splitValue = $('.grip span');
 function updateComparison() {
   const value = slider.valueAsNumber;
   comparison.style.setProperty('--split', value + '%');
+  splitValue.textContent = value + '%';
   slider.setAttribute('aria-valuetext', value + '% original, ' + (100 - value) + '% analyzed');
   $('.before').setAttribute('aria-hidden', String(value < 27));
   $('.after').setAttribute('aria-hidden', String(value > 73));
@@ -221,7 +125,11 @@ function stepName() {
   return steps[activeStep].lastElementChild.textContent;
 }
 function showStep(index) {
+  const direction = Math.sign(index - activeStep);
   activeStep = (index + steps.length) % steps.length;
+  const screen = $('.screen');
+  screen.dataset.direction = direction;
+  screen.dataset.slide = activeStep;
   steps.forEach((button, i) => {
     const current = i === activeStep;
     button.setAttribute('aria-expanded', String(current));
@@ -319,45 +227,3 @@ viewer.addEventListener('click', event => {
       event.clientY < bounds.top || event.clientY > bounds.bottom) viewer.close();
 });
 window.addEventListener('pagehide', () => { audio.pause(); demo.pause(); });
-
-// Only move the surface highlight. Repainting a full backdrop-filter on every
-// pointer event is expensive, especially when glass controls are nested.
-const reflect = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
-for (const pane of all('.glass:not(.bar, dialog, .members), .point button, .screen-controls button, .close')) {
-  const light = document.createElement('span');
-  light.className = 'reflection';
-  light.setAttribute('aria-hidden', 'true');
-  pane.append(light);
-  let frame = 0, clientX;
-  function shift() {
-    frame = 0;
-    const bounds = pane.getBoundingClientRect();
-    const fraction = (clientX - bounds.left) / bounds.width;
-    light.style.transform = 'translate3d(' + ((fraction - .5) * 105) + '%,0,0)';
-  }
-  pane.addEventListener('pointermove', event => {
-    if (!reflect.matches || event.pointerType === 'touch') return;
-    clientX = event.clientX;
-    if (!frame) frame = requestAnimationFrame(shift);
-  });
-  pane.addEventListener('pointerleave', () => {
-    cancelAnimationFrame(frame);
-    frame = 0;
-    light.style.removeProperty('transform');
-  });
-}
-
-if (window.IntersectionObserver && !reduceMotion.matches) {
-  const observer = new IntersectionObserver(entries => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      entry.target.classList.remove('waiting');
-      observer.unobserve(entry.target);
-    }
-  });
-  for (const block of all('.reveal > :not(.zoom)')) {
-    if (block.getBoundingClientRect().top < innerHeight) continue;
-    block.classList.add('waiting');
-    observer.observe(block);
-  }
-}

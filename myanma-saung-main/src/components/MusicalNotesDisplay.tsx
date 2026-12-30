@@ -107,7 +107,7 @@ const MusicalNotesDisplay = ({ alternatingSlots }: MusicalNotesDisplayProps) => 
   const notePairs = buildAlternatingPairs(alternatingSlots);
 
   return (
-    <section className="glass-strong rounded-[1.75rem] p-4 sm:p-6">
+    <section data-reveal="" className="glass-strong rounded-[1.75rem] p-4 sm:p-6">
       <h2 className="mb-3 font-display text-3xl font-medium">Generated notes</h2>
 
       {notePairs.length > 0 ? (
@@ -127,7 +127,7 @@ const MusicalNotesDisplay = ({ alternatingSlots }: MusicalNotesDisplayProps) => 
               return (
                 <div
                   key={`pair-${i}-${onBeatIndex ?? 'x'}-${offBeatIndex ?? 'y'}`}
-                  className="rounded-xl border border-white/80 bg-white/50 p-2 sm:p-3"
+                  className="rounded-xl border border-primary/5 bg-white/40 p-2 sm:p-3"
                 >
                   <div className="mb-2 flex flex-wrap items-center justify-between text-xs text-muted-foreground">
                     <span>Pair {i + 1}</span>

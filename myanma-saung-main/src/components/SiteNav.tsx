@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, AudioLines, Menu } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
-import GlassLens from './GlassLens';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import './site-nav.css';
 
@@ -15,12 +14,9 @@ const destinations = [
 const SiteNav = () => {
   const { pathname } = useLocation();
   const [active, setActive] = useState('home');
-  const [hovered, setHovered] = useState<number | null>(null);
-  const [focused, setFocused] = useState<number | null>(null);
   const onHome = pathname === '/';
   const onAnalyzer = pathname === '/analyzer';
   const current = onHome ? destinations.findIndex(({ id }) => active === id) : -1;
-  const highlight = hovered ?? focused ?? current;
 
   useEffect(() => {
     if (!onHome) return;
@@ -51,16 +47,6 @@ const SiteNav = () => {
       href={`/#${id}`}
       aria-current={current === index ? 'location' : undefined}
       className={mobile ? 'site-menu-link' : 'site-section-link'}
-      onPointerEnter={mobile ? undefined : event => {
-        if (event.pointerType !== 'touch') setHovered(index);
-      }}
-      onFocus={mobile ? undefined : event => {
-        if (event.currentTarget.matches(':focus-visible')) {
-          setHovered(null);
-          setFocused(index);
-        }
-      }}
-      onBlur={mobile ? undefined : () => setFocused(null)}
     >
       {label}
     </a>
@@ -79,10 +65,9 @@ const SiteNav = () => {
 
         <div
           className="relative isolate hidden w-[clamp(21rem,36vw,25rem)] auto-cols-fr grid-flow-col min-[980px]:grid"
-          onPointerLeave={() => setHovered(null)}
-          onPointerCancel={() => setHovered(null)}
+          data-liquid-nav=""
         >
-          <GlassLens active={highlight} count={destinations.length} />
+          <span className="glass-lens" aria-hidden="true" />
           {destinations.map((item, index) => link(item, index))}
         </div>
 

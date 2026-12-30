@@ -41,6 +41,8 @@ test('tour controls, project navigation and image references stay connected', as
   }
   const screens = [...html.matchAll(/src="\.\/assets\/tour-([a-z]+)\.webp"/g)];
   assert.equal(screens.length, 3);
+  assert.match(html, /id="choose-copy"><p>[^<]*choose a file from your device/i);
+  assert.doesNotMatch(html, /\bdataset\b/i);
   const controls = [...html.matchAll(/aria-controls="([a-z]+)-copy"/g)];
   assert.deepEqual(controls.map(m => m[1]), screens.map(m => m[1]));
   assert.match(html, /type="range" id="split"/);

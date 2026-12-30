@@ -7,14 +7,12 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import Home from "./pages/Home";
 import "./motion.css";
 import NotFound from "./pages/NotFound";
-import { useGlassControls } from "./hooks/useGlassControls";
 
 const Analyzer = lazy(() => import("./pages/Index"));
 const GroundTruth = lazy(() => import("./pages/GroundTruth"));
 const queryClient = new QueryClient();
 
 const App = () => {
-  useGlassControls();
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>

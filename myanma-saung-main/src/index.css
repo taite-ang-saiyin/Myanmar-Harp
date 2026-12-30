@@ -30,19 +30,16 @@
     --radius: 1rem;
     --site-nav-height: 6.5rem;
     --brass: #89502c;
-    /* Continuous bright lip and a fine bronze shadow along the lower edge. */
+    /* Diffuse skylight above, reflected wood below. */
     --glass-edge:
-      inset 0 1px 1px #fff,
-      inset 1px 0 2px #ffffffb8,
-      inset -1px 0 2px #ffffff9e,
-      inset 0 -1px 1px #ffffffd6,
-      inset 0 -4px 6px -2px #75431924;
+      inset 0 1px 2px #fffdf43d,
+      inset 0 -2px 4px -2px #623c201b;
     --glass-sheen:
-      radial-gradient(ellipse 65% 100% at 7% -20%, #ffffff85, transparent),
-      radial-gradient(ellipse 45% 68% at 98% 115%, #fff4df80, transparent),
-      linear-gradient(119deg, #ffffff18 10%, transparent 40%, #ffffff1c 75%, transparent 87%);
+      radial-gradient(ellipse 68% 95% at 27% -31%, #ffffff55, transparent),
+      radial-gradient(ellipse 58% 68% at 73% 128%, #fff4df47, transparent),
+      linear-gradient(119deg, #ffffff0d, transparent 46%, #ffffff0a);
     --control-depth: 0 1px 3px #411e0712, 0 8px 18px -7px #50280840;
-    --control-fill: linear-gradient(153deg, #ffffffa1, #fff9ef73 54%, #ffffff93);
+    --control-fill: linear-gradient(153deg, #ffffff70, #fff9ef47 54%, #ffffff56);
     --sidebar-background: var(--card);
     --sidebar-foreground: var(--foreground);
     --sidebar-primary: var(--primary);
@@ -109,7 +106,7 @@
   .workspace-background::before {
     inset: -1rem;
     background: url('/saung-bagan.webp') 70% center / cover no-repeat;
-    filter: blur(6px);
+    filter: blur(1.4px);
   }
 
   /* Keep unframed headings legible while the landscape shows through the panels. */
@@ -122,28 +119,28 @@
   .glass,
   .glass-strong,
   .button-glass {
-    --tint: .36;
-    --frost: 23px;
+    --tint: .25;
+    --frost: 12px;
     --glass-depth:
       0 2px 6px #41240b10,
       0 18px 50px -16px #41240b3b;
     background: var(--glass-sheen), rgb(255 251 244 / var(--tint));
-    border: 1px solid rgb(255 255 255 / 60%);
-    border-top-color: white;
-    border-left-color: rgb(255 255 255 / 82%);
+    border: 1px solid rgb(255 250 238 / 12%);
+    border-top-color: rgb(255 255 255 / 20%);
+    border-bottom-color: rgb(86 47 18 / 6%);
     box-shadow: var(--glass-edge), var(--glass-depth);
-    -webkit-backdrop-filter: blur(var(--frost)) saturate(148%);
-    backdrop-filter: blur(var(--frost)) saturate(148%);
+    -webkit-backdrop-filter: blur(var(--frost)) saturate(128%);
+    backdrop-filter: blur(var(--frost)) saturate(128%);
   }
 
   .glass-strong {
-    --tint: .64;
-    --frost: 28px;
+    --tint: .52;
+    --frost: 15px;
   }
 
   .site-nav {
     --tint: .42;
-    --frost: 28px;
+    --frost: 9px;
     --glass-depth: 0 2px 4px #411d080d, 0 13px 36px -8px #4e2b1236;
   }
 
@@ -156,30 +153,26 @@
 
   .button-primary {
     @apply text-primary-foreground;
-    --button-edge:
-      inset 0 1px 1px #fffbe6b3,
-      inset 1px 0 2px #fff1d875,
-      inset -1px -1px 2px #ffe8ca63,
-      inset 0 -3px 4px #210d0452;
+    --button-edge: inset 0 1px 2px #ffebcb35, inset 0 -2px 4px #210d042a;
     --button-depth: 0 2px 4px #411d071a, 0 8px 20px -7px #37170470;
-    background-color: rgb(59 29 13 / 85%);
+    background-color: rgb(57 25 9 / 77%);
     background-image:
-      radial-gradient(ellipse 70% 84% at 27% -20%, #ffedcf75, transparent),
-      radial-gradient(ellipse 52% 52% at 83% 124%, #ebac6799, transparent),
-      linear-gradient(165deg, #4f250a12, #23110870);
+      radial-gradient(ellipse 60% 70% at 28% -14%, #ffeacc64, transparent),
+      radial-gradient(ellipse 57% 54% at 72% 118%, #f2b66e9c, transparent),
+      linear-gradient(165deg, #4f250a21, #23110878);
     box-shadow: var(--button-edge), var(--button-depth);
     -webkit-backdrop-filter: blur(16px) saturate(145%);
     backdrop-filter: blur(16px) saturate(145%);
   }
 
   .button-glass {
-    --tint: .33;
-    --frost: 15px;
+    --tint: .22;
+    --frost: 5px;
     --glass-depth: var(--control-depth);
   }
 
   .button-primary:not(:disabled):hover { background-color: rgb(84 41 17 / 90%); }
-  .button-glass:hover { background-color: rgb(255 252 248 / 70%); }
+  .button-glass:hover { background-color: rgb(255 252 248 / 48%); }
 
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .glass, .glass-strong, .button-glass { --tint: .95; }

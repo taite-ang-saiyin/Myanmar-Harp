@@ -12,19 +12,6 @@ const Home = () => {
     if (id) document.getElementById(id)?.scrollIntoView({ behavior: 'instant' });
   }, []);
 
-  useEffect(() => {
-    if (!window.IntersectionObserver || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const observer = new IntersectionObserver(entries => {
-      for (const { isIntersecting, target } of entries) {
-        if (!isIntersecting) continue;
-        target.classList.add('home-reveal');
-        observer.unobserve(target);
-      }
-    }, { rootMargin: '0px 0px -5% 0px' });
-    document.querySelectorAll('.home-section, .home-contact').forEach(section => observer.observe(section));
-    return () => observer.disconnect();
-  }, []);
-
   return (
     <div className="home-page">
       <SiteNav />

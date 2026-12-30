@@ -1,15 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import WorkspaceBackground from '@/components/WorkspaceBackground';
 import SiteNav from '@/components/SiteNav';
-import GlassLens from '@/components/GlassLens';
-import DatasetPicker, { type DatasetVideo } from '@/components/DatasetPicker';
 import VideoUploadZone from '@/components/VideoUploadZone';
 import SoundWaveLoader from '@/components/SoundWaveLoader';
 import MusicalNotesDisplay from '@/components/MusicalNotesDisplay';
 import PerformanceTimeline, { type TimelineEventPayload } from '@/components/PerformanceTimeline';
 import { formatSeconds } from '@/lib/formatSeconds';
-import { ArrowUpRight, AudioLines, ChevronDown, CircleAlert, Download, FolderOpen, Hand, RefreshCw, ScanLine, Upload } from 'lucide-react';
+import { ArrowUpRight, AudioLines, ChevronDown, CircleAlert, Download, Hand, ScanLine } from 'lucide-react';
 import {
   CartesianGrid,
   Legend,
@@ -22,8 +20,6 @@ import {
 } from 'recharts';
 
 type ProcessingStatus = 'idle' | 'uploading' | 'queued' | 'analyzing' | 'complete';
-type DatasetResponse = { videos: DatasetVideo[]; model_ready: boolean };
-type DatasetClip = { video: DatasetVideo; start: number; seconds: number | null };
 
 interface PredictionResponse {
   predicted_video_url?: string | null;
@@ -253,6 +249,13 @@ const MAX_AUDIO_F0_HZ = 1000;
 const ACCURATE_MODE_MAX_STRIKE_EVENTS = 500;
 const ACTIVE_PREDICTION_JOB_STORAGE_KEY = 'myanmar-harp-active-prediction-job';
 
+// Fetch rejects Unicode and control characters in headers. The server needs
+// the extension for its temporary file. Keep the original name in the UI.
+function uploadHeaderName(name: string) {
+  if (/^[\x20-\x7e]+$/.test(name)) return name;
+  return 'upload' + (name.match(/\.[a-z0-9]{1,9}$/i)?.[0] ?? '.mp4');
+}
+
 const analyzerSteps = [
   { icon: ScanLine, title: 'String detection', text: 'Locate the strings in each frame.' },
   { icon: Hand, title: 'Hand tracking', text: 'Follow the fingertips as they touch the strings.' },
@@ -267,14 +270,7 @@ const Index = () => {
     return id && /^[a-f0-9]{32}$/.test(id) ? id : null;
   });
   const [status, setStatus] = useState<ProcessingStatus>(initialJob ? 'analyzing' : 'idle');
-  const [dataset, setDataset] = useState<DatasetResponse | 'unavailable' | null>(null);
-  const [source, setSource] = useState<'dataset' | 'upload'>('dataset');
-  const sourcePanel = useRef<HTMLElement>(null);
-  const previousHeight = useRef(0);
   const [progress, setProgress] = useState<PredictionJobResponse | null>(null);
-  const videos = dataset && dataset !== 'unavailable' ? dataset.videos : [];
-  const modelMissing = dataset !== 'unavailable' && dataset?.model_ready === false;
-  const showDataset = videos.length > 0 && source === 'dataset';
   const [predictedVideoUrl, setPredictedVideoUrl] = useState<string | null>(null);
   const [ksyNotes, setKsyNotes] = useState<string[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -294,39 +290,6 @@ const Index = () => {
   const [showDetails, setShowDetails] = useState(false);
   const [predictionDebugSummary, setPredictionDebugSummary] = useState<PredictionDebugSummary | null>(null);
   const predictedVideoRef = useRef<HTMLVideoElement | null>(null);
-
-  // Measure only on a source change. An interrupted resize starts at the visible height.
-  useLayoutEffect(() => {
-    const panel = sourcePanel.current;
-    const from = previousHeight.current;
-    previousHeight.current = 0;
-    if (!from || !panel?.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const to = panel.getBoundingClientRect().height;
-    if (Math.abs(to - from) < 1) return;
-    const resize = panel.animate(
-      [{ height: `${from}px`, overflow: 'clip' }, { height: `${to}px`, overflow: 'clip' }],
-      { duration: 380, easing: 'cubic-bezier(.22,.82,.27,1)' },
-    );
-    return () => resize.cancel();
-  }, [source, status]);
-
-  useEffect(() => {
-    if (dataset !== null) return;
-    const controller = new AbortController();
-    const loadDataset = async () => {
-      try {
-        const response = await fetch(`${API_BASE_URL}/api/dataset`, { signal: controller.signal });
-        if (!response.ok) throw new Error();
-        const data: DatasetResponse = await response.json();
-        if (!Array.isArray(data.videos)) throw new Error();
-        setDataset(data);
-      } catch {
-        if (!controller.signal.aborted) setDataset('unavailable');
-      }
-    };
-    loadDataset();
-    return () => controller.abort();
-  }, [dataset]);
 
   const resolveMediaUrl = (relativeOrAbsoluteUrl: string, apiResponseUrl?: string) => {
     if (relativeOrAbsoluteUrl.startsWith('http://') || relativeOrAbsoluteUrl.startsWith('https://')) {
@@ -598,14 +561,10 @@ const Index = () => {
     };
   }, [activeJobId, handlePredictionJobUpdate, setQueryParams]);
 
-  const startAnalysis = async (input: File | DatasetClip) => {
-    const isClip = 'video' in input;
-    const fileName = isClip
-      ? input.video.name + (input.seconds === null ? '' : ` · ${input.start}–${input.start + input.seconds} s`)
-      : input.name;
-    setActiveJobFileName(fileName);
+  const startAnalysis = async (file: File) => {
+    setActiveJobFileName(file.name);
     resetPredictionOutput();
-    setStatus(isClip ? 'queued' : 'uploading');
+    setStatus('uploading');
 
     try {
       const query = new URLSearchParams();
@@ -614,27 +573,25 @@ const Index = () => {
       query.set('enable_debug_report', 'true');
       query.set('include_strike_debug', 'true');
       query.set('max_strike_events', String(ACCURATE_MODE_MAX_STRIKE_EVENTS));
-      const request: RequestInit = { method: 'POST' };
-      if (isClip) {
-        query.set('dataset_id', input.video.id);
-        query.set('start_sec', String(input.start));
-        if (input.seconds !== null) query.set('clip_seconds', String(input.seconds));
-      } else {
-        request.headers = {
-          'Content-Type': input.type || 'application/octet-stream',
-          'X-File-Name': input.name,
-        };
-        request.body = input;
-      }
-      const response = await fetch(`${API_BASE_URL}/api/jobs/predict-video?${query}`, request);
+      const response = await fetch(`${API_BASE_URL}/api/jobs/predict-video?${query}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': file.type || 'application/octet-stream',
+          'X-File-Name': uploadHeaderName(file.name),
+        },
+        body: file,
+      });
 
       if (!response.ok) {
-        throw new Error(await responseErrorDetail(response, 'Prediction failed.'));
+        const detail = await responseErrorDetail(response, 'Prediction failed.');
+        throw new Error(detail.startsWith('Model not found:')
+          ? 'The analyzer needs the trained harp model. Try again after the model is installed.'
+          : detail);
       }
 
       const job: PredictionJobResponse = await response.json();
       if (job.job_id) setQueryParams({ job: job.job_id }, { replace: true });
-      handlePredictionJobUpdate(job, response.url, fileName);
+      handlePredictionJobUpdate(job, response.url, file.name);
     } catch (error) {
       clearActivePredictionJob();
       const message = error instanceof Error ? error.message : 'Prediction failed.';
@@ -924,7 +881,7 @@ const Index = () => {
                   : 'Choose a saung-gauk recording to see which strings were played and when.'}
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div data-reveal="entry" className="flex flex-wrap gap-2">
             <Link to="/ground-truth" className="button-glass px-4 sm:px-6">
               Label ground truth
               <ArrowUpRight className="size-4" aria-hidden="true" />
@@ -941,102 +898,42 @@ const Index = () => {
           <div role="alert" className="glass-strong flex items-center gap-3 rounded-2xl p-5 text-sm text-destructive">
             <CircleAlert className="size-5 shrink-0" aria-hidden="true" />
             <span className="min-w-0 break-words">{errorMessage}</span>
-            {activeJobId && <button type="button" className="button-glass ml-auto" onClick={startOver}>Back to videos</button>}
+            {activeJobId && <button type="button" className="button-glass ml-auto" onClick={startOver}>Back to upload</button>}
           </div>
         )}
 
         {status !== 'complete' && (
-          <section ref={sourcePanel} className="glass space-y-5 rounded-[2rem] p-3 sm:p-5 lg:p-6">
-            {status === 'idle' && dataset && (
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                {videos.length > 0 && !modelMissing && (
-                  <div role="group" aria-label="Video source" className="source-switch relative isolate grid grid-cols-2 rounded-full p-1">
-                    <GlassLens active={source === 'dataset' ? 0 : 1} count={2} />
-                    {(['dataset', 'upload'] as const).map(option => (
-                      <button
-                        key={option}
-                        type="button"
-                        aria-pressed={source === option}
-                        className="flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-full px-3 text-[13px] font-medium transition-colors hover:text-[var(--brass)] max-[365px]:gap-1 max-[365px]:px-2 sm:px-5 sm:text-sm"
-                        onClick={() => {
-                          if (source !== option) {
-                            previousHeight.current = sourcePanel.current?.getBoundingClientRect().height ?? 0;
-                            setSource(option);
-                          }
-                          setErrorMessage(null);
-                        }}
-                      >
-                        {option === 'dataset' ? (
-                          <><FolderOpen size={16} aria-hidden="true" /> Dataset <span className="text-muted-foreground">{videos.length}</span></>
-                        ) : (
-                          <><Upload size={16} aria-hidden="true" /> Upload video</>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="flex items-center gap-2 px-2 text-xs font-medium text-muted-foreground">
-                  {dataset === 'unavailable' || modelMissing ? (
-                    <span>{dataset === 'unavailable' ? 'Dataset unavailable' : 'Harp model missing'}</span>
-                  ) : (
-                    <><span aria-hidden="true" className="size-2 rounded-full bg-emerald-700 ring-4 ring-emerald-800/10" /> Analyzer ready</>
-                  )}
-                  <button
-                    type="button"
-                    aria-label="Refresh dataset"
-                    title="Refresh dataset"
-                    className="grid size-8 place-items-center rounded-full hover:bg-white/50"
-                    onClick={() => { setDataset(null); setErrorMessage(null); }}
-                  >
-                    <RefreshCw size={15} aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            )}
-            {status === 'idle' && !dataset ? (
-              <p role="status" className="grid min-h-80 place-items-center text-sm text-muted-foreground">Loading recordings…</p>
-            ) : status === 'idle' && modelMissing ? (
-              <p role="alert" className="p-5 text-sm">The analyzer needs the trained harp model. Refresh after the model is installed.</p>
-            ) : status === 'idle' && showDataset ? (
-              <DatasetPicker
-                videos={videos}
-                apiBase={API_BASE_URL}
-                onAnalyze={(video, start, seconds) => startAnalysis({ video, start, seconds })}
-              />
+          <section className="glass grid gap-6 rounded-[2rem] p-3 sm:p-5 lg:grid-cols-[1.45fr_1fr] lg:gap-10 lg:p-6">
+            {status === 'idle' ? (
+              <VideoUploadZone onUpload={startAnalysis} onError={setErrorMessage} />
             ) : (
-              <div className="grid gap-6 lg:grid-cols-[1.45fr_1fr] lg:gap-10">
-                {status === 'idle' ? (
-                  <VideoUploadZone onUpload={startAnalysis} onError={setErrorMessage} />
-                ) : (
-                  <SoundWaveLoader
-                    status={status}
-                    fileName={activeJobFileName}
-                    stage={progress?.stage}
-                    framesProcessed={progress?.frames_processed}
-                    framesTotal={progress?.frames_total}
-                  />
-                )}
-                <aside className="analyzer-enter self-center px-3 pb-4 pt-1 sm:px-4 lg:py-5 lg:pl-0">
-                  <h2 className="font-display text-3xl font-medium tracking-tight">How it works</h2>
-                  <ol className="mt-6 space-y-5">
-                    {analyzerSteps.map(({ icon: Icon, title, text }) => (
-                      <li key={title} className="flex items-start gap-3.5">
-                        <span className="analyzer-icon grid size-10 shrink-0 place-items-center rounded-full border border-white/80 text-[color:var(--brass)]">
-                          <Icon className="size-5" strokeWidth={1.65} aria-hidden="true" />
-                        </span>
-                        <div>
-                          <h3 className="text-sm font-semibold">{title}</h3>
-                          <p className="mt-1 text-sm leading-5 text-muted-foreground">{text}</p>
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
-                  <p className="mt-6 border-t border-primary/15 pt-5 text-xs leading-5 text-muted-foreground">
-                    The accurate profile runs YOLO on every frame and checks up to {ACCURATE_MODE_MAX_STRIKE_EVENTS} touches against the audio.
-                  </p>
-                </aside>
-              </div>
+              <SoundWaveLoader
+                status={status}
+                fileName={activeJobFileName}
+                stage={progress?.stage}
+                framesProcessed={progress?.frames_processed}
+                framesTotal={progress?.frames_total}
+              />
             )}
+            <aside data-reveal="" className="analyzer-enter self-center px-3 pb-4 pt-1 sm:px-4 lg:py-5 lg:pl-0">
+              <h2 className="font-display text-3xl font-medium tracking-tight">How it works</h2>
+              <ol className="mt-6 space-y-5">
+                {analyzerSteps.map(({ icon: Icon, title, text }) => (
+                  <li key={title} className="flex items-start gap-3.5">
+                    <span className="analyzer-icon grid size-10 shrink-0 place-items-center rounded-full text-[color:var(--brass)]">
+                      <Icon className="size-5" strokeWidth={1.65} aria-hidden="true" />
+                    </span>
+                    <div>
+                      <h3 className="text-sm font-semibold">{title}</h3>
+                      <p className="mt-1 text-sm leading-5 text-muted-foreground">{text}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+              <p className="mt-6 border-t border-primary/15 pt-5 text-xs leading-5 text-muted-foreground">
+                The accurate profile runs YOLO on every frame and checks up to {ACCURATE_MODE_MAX_STRIKE_EVENTS} touches against the audio.
+              </p>
+            </aside>
           </section>
         )}
 
@@ -1116,7 +1013,7 @@ const Index = () => {
           )}
 
           {predictedVideoUrl && (
-            <section className="glass-strong rounded-[1.75rem] p-4 sm:p-6">
+            <section data-reveal="" className="glass-strong rounded-[1.75rem] p-4 sm:p-6">
               <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
                 <div className="min-w-0">
                   <h2 className="mb-1 font-display text-3xl font-medium">Annotated video</h2>
@@ -1197,7 +1094,7 @@ const Index = () => {
           <MusicalNotesDisplay alternatingSlots={alternatingOnOffSlots} />
 
           {predictedVideoUrl && (
-            <section className="glass-strong rounded-[1.75rem] p-4 sm:p-6">
+            <section data-reveal="" className="glass-strong rounded-[1.75rem] p-4 sm:p-6">
               <h2 className="font-display text-3xl font-medium">
                 <button type="button" aria-expanded={showDetails} aria-controls="analysis-details"
                   onClick={() => setShowDetails(value => !value)}

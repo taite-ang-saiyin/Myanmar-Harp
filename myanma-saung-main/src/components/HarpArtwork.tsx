@@ -36,9 +36,10 @@ const HarpArtwork = forwardRef<HarpHandle>(function HarpArtwork(_, ref) {
 
   return (
     <div className="hero-image">
-      <div className="hero-instrument">
+      <div className="hero-instrument" data-loupe="main">
         <img
           src="/saung-hero.webp"
+          draggable={false}
           alt="A red, black, and gold saung-gauk on its stand overlooking the temples of Bagan."
           width="1672"
           height="941"

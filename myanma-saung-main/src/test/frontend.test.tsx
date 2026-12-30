@@ -6,17 +6,8 @@ import Analyzer from '@/pages/Index';
 
 const routerOptions = { v7_relativeSplatPath: true, v7_startTransition: true };
 
-const datasetVideos = [
-  { id: 'long', name: 'recital.mp4', duration: 212, bytes: 2100000000 },
-  { id: 'short', name: 'practice.mov', duration: 14, bytes: 135000000 },
-];
-
-function renderAnalyzer(request: ReturnType<typeof vi.fn>, videos: typeof datasetVideos = [], modelReady = true) {
-  vi.stubGlobal('fetch', (url: string, ...args: unknown[]) => (
-    url.endsWith('/api/dataset')
-      ? Promise.resolve(Response.json({ videos, model_ready: modelReady }))
-      : request(url, ...args)
-  ));
+function renderAnalyzer(request: ReturnType<typeof vi.fn>) {
+  vi.stubGlobal('fetch', request);
   render(<MemoryRouter initialEntries={['/analyzer']} future={routerOptions}><Analyzer /></MemoryRouter>);
 }
 
@@ -137,48 +128,73 @@ it('tracks a queued upload, shows the result and can start another analysis', as
   expect(screen.queryByText('Pair 1')).not.toBeInTheDocument();
 });
 
-it('requests a short dataset clip without uploading the recording and displays frame progress', async () => {
+it('shows the uploader immediately without a source toggle or recording lookup', () => {
+  const request = vi.fn();
+  renderAnalyzer(request);
+  expect(screen.getByLabelText('Choose video')).toBeEnabled();
+  expect(screen.queryByRole('group', { name: 'Video source' })).not.toBeInTheDocument();
+  expect(screen.queryByText(/dataset/i)).not.toBeInTheDocument();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('uploads a dropped video and displays frame progress', async () => {
   const request = vi.fn()
     .mockResolvedValueOnce(Response.json({ status: 'queued', job_id: 'clip' }))
     .mockResolvedValueOnce(Response.json({
       status: 'processing', job_id: 'clip', stage: 'running_prediction', frames_processed: 50, frames_total: 300,
     }));
-  renderAnalyzer(request, datasetVideos);
-  expect(await screen.findByRole('radio', { name: /practice.mov/ })).toBeChecked();
-  fireEvent.change(screen.getByRole('slider'), { target: { value: '3' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Analyze video' }));
-  const query = new URL(request.mock.calls[0][0], location.href).searchParams;
-  expect(query.get('dataset_id')).toBe('short');
-  expect(query.get('start_sec')).toBe('3');
-  expect(query.get('clip_seconds')).toBe('5');
-  expect(request.mock.calls[0][1]).toEqual({ method: 'POST' });
+  renderAnalyzer(request);
+  const video = new File(['performance'], 'practice.mov', { type: 'video/quicktime' });
+  fireEvent.drop(screen.getByLabelText('Choose video'), { dataTransfer: { files: [video] } });
+  const [url, options] = request.mock.calls[0];
+  expect(url).toContain('/api/jobs/predict-video');
+  expect(url).not.toMatch(/dataset_id|start_sec|clip_seconds/);
+  expect(options).toEqual({
+    method: 'POST',
+    headers: { 'Content-Type': 'video/quicktime', 'X-File-Name': 'practice.mov' },
+    body: video,
+  });
   expect(await screen.findByRole('progressbar')).toHaveAttribute('value', '50');
-  expect(screen.getByRole('status')).toHaveTextContent('practice.mov · 3–8 s');
+  expect(screen.getByRole('status')).toHaveTextContent('practice.mov');
 });
 
-it('switches between sources, submits a full recording and keeps its name on cached results', async () => {
+it.each([
+  ['သီချင်း.mov', 'upload.mov'],
+  ['recital\npart1.mov', 'upload.mov'],
+])('keeps %j for display while sending a safe upload header', async (name, header) => {
   const request = vi.fn().mockResolvedValue(Response.json({
-    status: 'complete', result: { predicted_video_url: '/predictions/example.mp4', frames_processed: 1200 },
+    status: 'complete', file_name: header, result: { predicted_video_url: '/predictions/example.mp4' },
   }));
-  renderAnalyzer(request, datasetVideos);
-  fireEvent.click(await screen.findByRole('button', { name: 'Upload video' }));
-  expect(screen.getByLabelText('Choose video')).toBeEnabled();
-  fireEvent.click(screen.getByRole('button', { name: /Dataset 2/ }));
-  fireEvent.click(screen.getByRole('radio', { name: /recital.mp4/ }));
-  fireEvent.click(screen.getByRole('radio', { name: 'Full recording' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Analyze video' }));
-  const query = new URL(request.mock.calls[0][0], location.href).searchParams;
-  expect(query.get('dataset_id')).toBe('long');
-  expect(query.get('start_sec')).toBe('0');
-  expect(query.has('clip_seconds')).toBe(false);
+  renderAnalyzer(request);
+  const file = new File(['performance'], name, { type: 'video/quicktime' });
+  fireEvent.change(screen.getByLabelText('Choose video'), { target: { files: [file] } });
+  expect(await screen.findByRole('heading', { name: 'Performance analysis' })).toBeVisible();
+  expect(request.mock.calls[0][1].headers['X-File-Name']).toBe(header);
+  expect(screen.getByText(name, { normalizer: text => text })).toBeVisible();
+});
+
+it('shows cached results with the uploaded file name without polling', async () => {
+  const request = vi.fn().mockResolvedValue(Response.json({
+    status: 'complete', stage: 'cache_hit', file_name: 'cached.mp4',
+    result: { predicted_video_url: '/predictions/example.mp4', frames_processed: 1200 },
+  }));
+  renderAnalyzer(request);
+  const video = new File(['performance'], 'recital.mp4', { type: 'video/mp4' });
+  fireEvent.change(screen.getByLabelText('Choose video'), { target: { files: [video] } });
   expect(await screen.findByRole('heading', { name: 'Performance analysis' })).toBeVisible();
   expect(screen.getByText('recital.mp4')).toBeVisible();
+  expect(request).toHaveBeenCalledOnce();
 });
 
-it('warns when the model is missing before starting a job', async () => {
-  const request = vi.fn();
-  renderAnalyzer(request, datasetVideos, false);
+it('explains a missing model without displaying the server file path and allows a retry', async () => {
+  const request = vi.fn().mockResolvedValue(Response.json(
+    { detail: 'Model not found: /server/weights/best.pt' }, { status: 500 },
+  ));
+  renderAnalyzer(request);
+  fireEvent.change(screen.getByLabelText('Choose video'), {
+    target: { files: [new File(['performance'], 'recital.mp4', { type: 'video/mp4' })] },
+  });
   expect(await screen.findByRole('alert')).toHaveTextContent('trained harp model');
-  expect(screen.queryByRole('button', { name: 'Analyze video' })).toBeNull();
-  expect(request).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert')).not.toHaveTextContent('/server/weights');
+  expect(screen.getByLabelText('Choose video')).toBeEnabled();
 });
