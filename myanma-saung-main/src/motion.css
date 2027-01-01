@@ -15,7 +15,7 @@
   :is(.saung-preview, .site-menu)[role][data-state] {
     animation: none;
     transform: none;
-    transition: transform var(--expand-time) var(--glass-spring), opacity .19s ease-out;
+    transition: transform var(--expand-time) var(--expand-curve, var(--glass-spring)), opacity .19s ease-out;
   }
   :is(.saung-preview, .site-menu)[role][data-state="closed"] {
     opacity: 0;

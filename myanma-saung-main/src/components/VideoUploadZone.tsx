@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CloudUpload, FileVideo } from 'lucide-react';
+import GlassSignal from './GlassSignal';
 import './analyzer-feedback.css';
 
 interface VideoUploadZoneProps {
@@ -52,9 +53,9 @@ const VideoUploadZone = ({ onUpload, onError }: VideoUploadZoneProps) => {
         }}
         className="sr-only"
       />
-      <span className="glass-strong video-drop-icon mb-6 grid size-[4.5rem] place-items-center rounded-full text-[color:var(--brass)]">
+      <GlassSignal signal={isDragOver ? 'drag' : undefined}>
         <Icon className="size-8" strokeWidth={1.5} aria-hidden="true" />
-      </span>
+      </GlassSignal>
       <span key={String(isDragOver)} className="analyzer-enter text-xl font-semibold tracking-tight">
         {isDragOver ? 'Release to analyze' : 'Drop your video here'}
       </span>

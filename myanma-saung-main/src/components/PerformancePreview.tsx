@@ -98,9 +98,11 @@ export default function PerformancePreview({ onPluck }: { onPluck: (stringId: nu
       <button
         type="button"
         className="saung-play"
+        data-playing={playing || undefined}
         aria-label={playing ? 'Pause saung-gauk audio' : 'Play saung-gauk audio'}
         onClick={toggleAudio}
       >
+        <span className="sound-echo" aria-hidden="true" />
         {playing
           ? <Pause size={18} fill="currentColor" aria-hidden="true" />
           : <Play size={18} fill="currentColor" className="ml-0.5" aria-hidden="true" />}

@@ -1,4 +1,5 @@
 import { Check, Circle, CircleDot } from 'lucide-react';
+import GlassSignal from './GlassSignal';
 import './analyzer-feedback.css';
 
 interface SoundWaveLoaderProps {
@@ -28,15 +29,7 @@ const SoundWaveLoader = ({ status, fileName, stage, framesProcessed, framesTotal
   const tracking = stage === 'running_prediction' && framesProcessed != null && framesTotal != null && framesTotal > 0;
   return (
     <div className="glass analyzer-enter flex min-h-[22rem] min-w-0 flex-col items-center justify-center rounded-3xl px-3 py-7 text-center sm:px-5">
-      <div aria-hidden="true" className="analysis-wave mb-5 flex h-12 items-center gap-1.5">
-        {[9, 17, 30, 20, 38, 48, 33, 20, 30, 17, 9].map((height, index) => (
-          <span
-            key={index}
-            className="w-1.5 rounded-full"
-            style={{ height, animationDelay: `${index * -105}ms` }}
-          />
-        ))}
-      </div>
+      <GlassSignal signal={stage || status} />
       <div role="status" className="max-w-full">
         <p key={message} className="analyzer-enter text-balance font-display text-2xl font-medium tracking-tight sm:text-3xl">{message}</p>
         <p className="mt-2 truncate text-sm text-muted-foreground">{fileName}</p>

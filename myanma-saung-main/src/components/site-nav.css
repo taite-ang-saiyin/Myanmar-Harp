@@ -24,9 +24,10 @@
   .site-section-link { transition: color 160ms, font-weight 200ms; }
   .site-menu[data-state] {
     transform-origin: var(--radix-dropdown-menu-content-transform-origin);
-    --expand-time: .43s;
+    --expand-time: .38s;
+    --expand-curve: var(--control-spring);
     --contract-time: .17s;
-    --collapsed: translateY(-1.7rem) scale(.9, 1.05);
+    --collapsed: translateY(-8px) scale(.91, .77);
   }
 }
 

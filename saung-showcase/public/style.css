@@ -21,6 +21,7 @@
   --ink: #0c3039;
   --jade: #066e71;
   --mint: #8fe5d3;
+  --glass-light: 143 229 211;
   --paper: #f3faf8;
   --muted: #385962;
   --rule: #174d582d;
@@ -154,12 +155,29 @@ nav a:is([aria-current], :focus-visible, :hover) { color: #005559; }
 .tools { gap: .65rem; position: relative; }
 .listen { justify-content: center; min-width: 7.45rem; gap: .75rem; padding: 0 1rem; height: 2.9rem; border-radius: 5rem; font-size: .92rem; font-weight: 610; --tint: #f4fffd82; }
 .bar .glass { box-shadow: var(--edge), 0 3px 9px #0436411f; }
-.wave { display: flex; align-items: center; gap: 2px; height: 1.32rem; color: var(--jade); }
-.wave i { width: 2px; border-radius: 3px; height: 22%; background: currentColor; }
-.wave i:nth-child(2), .wave i:nth-child(6) { height: 58%; animation-delay: -.41s; }
-.wave i:nth-child(3) { height: 92%; animation-delay: -.27s; }
-.wave i:nth-child(4) { height: 65%; animation-delay: -.13s; }
-.wave i:nth-child(5) { height: 84%; animation-delay: -.54s; }
+.wave {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5px;
+  width: 2rem;
+  height: 2rem;
+  margin-inline: -3px;
+  color: white;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 56% 45% at 28% 22%, #9df4db, transparent),
+    radial-gradient(ellipse 54% 50% at 70% 81%, #44bba9, transparent),
+    linear-gradient(135deg, var(--jade), #043843);
+  box-shadow: inset 0 1px 3px #fffb, inset 0 -2px 4px #c8fff780, 0 2px 5px #00454933;
+}
+.wave i { width: 1.7px; height: 15%; background: currentColor; border-radius: 1rem; }
+.wave i:nth-child(2), .wave i:nth-child(6) { height: 31%; animation-delay: -.41s; }
+.wave i:nth-child(3) { height: 51%; animation-delay: -.27s; }
+.wave i:nth-child(4) { height: 36%; animation-delay: -.13s; }
+.wave i:nth-child(5) { height: 46%; animation-delay: -.54s; }
 #sound-message { position: absolute; top: 100%; right: 0; white-space: nowrap; font-size: .85rem; }
 .menu { display: none; }
 
@@ -593,15 +611,15 @@ dialog video { background: #001e25; aspect-ratio: 16 / 9; }
   .grip > * { transition: opacity .14s, scale .3s var(--spring); }
   .grip span { scale: .48; }
   .icon { transition: transform .46s var(--spring), rotate .45s var(--spring); }
-  .listen.playing i { animation-name: sound; animation-iteration-count: infinite; animation-duration: .78s; }
+  .listen.playing .wave i { animation-name: sound; animation-duration: .78s; animation-iteration-count: infinite; }
   .listen.playing { background-color: #cbf5eeda; }
   .bar { transition: background-color .32s; }
   nav a { transition: color .2s; }
   .menu path { transition: transform .45s var(--spring); }
   @media (max-width: 1000px) {
-    nav { transition: transform .48s var(--spring), opacity .2s, visibility 0s; }
+    nav { transition: transform .38s var(--control-spring), opacity .2s, visibility 0s; }
     .masthead:not(.open) nav {
-      transform: translateY(-1.7rem) scale(.9, 1.05);
+      transform: translateY(-8px) scale(.91, .77);
       transition: transform .24s ease-in, opacity .18s ease-in, visibility 0s .24s;
     }
   }
@@ -620,7 +638,7 @@ dialog video { background: #001e25; aspect-ratio: 16 / 9; }
      keeps native dialog dismissal, focus restoration and Escape intact. */
   .point p {
     transform-origin: calc(100% + 2rem) center;
-    transition: transform .44s var(--spring), opacity .2s;
+    transition: transform .38s var(--control-spring), opacity .2s;
   }
   .body p { transform-origin: -2rem center; }
   @media (max-width: 840px) { .body p { transform-origin: 50% calc(100% + 2rem); } }
@@ -639,7 +657,7 @@ dialog video { background: #001e25; aspect-ratio: 16 / 9; }
     .point p[hidden] { opacity: 0; transform: scale(.84,.9); transition-duration: .22s; }
     dialog:not([open]) { opacity: 0; transform: translate(calc(var(--from-x) * .14), calc(var(--from-y) * .8)) scale(.9, 1.055); }
     @starting-style {
-      .point p:not([hidden]) { opacity: 0; transform: scale(.84,.9); }
+      .point p:not([hidden]) { opacity: 0; transform: translateY(-8px) scale(.91,.77); }
       dialog[open] { opacity: 0; transform: translate(calc(var(--from-x) * .14), calc(var(--from-y) * .8)) scale(.9, 1.055); }
       dialog[open]::backdrop { opacity: 0; }
     }

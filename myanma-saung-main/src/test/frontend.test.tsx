@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import Home from '@/pages/Home';
 import Analyzer from '@/pages/Index';
+import GlassSignal from '@/components/GlassSignal';
 
 const routerOptions = { v7_relativeSplatPath: true, v7_startTransition: true };
 
@@ -86,6 +87,42 @@ it('pauses the sample and carries the selected time into the expanded video', as
   const video = dialog.querySelector('video')!;
   fireEvent.loadedMetadata(video);
   expect(video.currentTime).toBe(4.5);
+});
+
+it('pauses the glass waveform offscreen and respects motion changes during an upload', () => {
+  let setVisible: (visible: boolean) => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {
+      setVisible = isIntersecting => callback([{ isIntersecting }]);
+    }
+    observe() {}
+    disconnect = disconnect;
+  });
+  const preference = Object.assign(new EventTarget(), { matches: false });
+  vi.spyOn(window, 'matchMedia').mockReturnValue(preference as MediaQueryList);
+  const frame = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(24);
+  const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+  const { container, unmount, rerender } = render(<div><GlassSignal /></div>);
+  const signal = container.querySelector('.glass-signal')!;
+  expect(signal).toHaveAttribute('aria-hidden', 'true');
+  expect(signal.querySelectorAll('.signal-strings path[d]')).toHaveLength(17);
+  expect(frame).not.toHaveBeenCalled();
+  setVisible(true);
+  expect(frame).toHaveBeenCalledOnce();
+  setVisible(false);
+  expect(cancel).toHaveBeenCalledWith(24);
+  expect(signal).not.toHaveAttribute('data-playing');
+  setVisible(true);
+  rerender(<div><GlassSignal signal="uploading" /></div>);
+  expect(signal).toHaveAttribute('data-surge');
+  preference.matches = true;
+  preference.dispatchEvent(new Event('change'));
+  expect(signal).not.toHaveAttribute('data-playing');
+  expect(signal).not.toHaveAttribute('data-surge');
+  expect(frame).toHaveBeenCalledTimes(2);
+  unmount();
+  expect(disconnect).toHaveBeenCalledOnce();
 });
 
 it('rejects a non-video drop locally and allows another selection after an upload error', async () => {

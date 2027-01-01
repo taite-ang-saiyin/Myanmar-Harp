@@ -21,6 +21,8 @@
 [data-optic] {
   --shine-x: 42%;
   --shine-y: 10%;
+  --light-x: 50%;
+  --light-y: 50%;
   --refraction: blur(6px);
 }
 :where([data-optic]:not(dialog, .point p, .zoom, .liquid-loupe)) {
@@ -82,28 +84,27 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :root { --glass-spring: cubic-bezier(.2, .92, .26, 1.03); }
+  :root {
+    --glass-spring: cubic-bezier(.2, .92, .26, 1.03);
+    --control-spring: cubic-bezier(.2, 1.34, .34, 1);
+  }
   @supports (animation-timing-function: linear(0, 1)) {
     :root {
       --glass-spring: linear(0, .048 5%, .236 12%, .555 22%, .81 32%, .968 42%,
         1.034 53%, 1.043 61%, 1.022 73%, 1.003 90%, 1);
     }
   }
-  /* The text and controls arrive together. Keep artwork and the navigation
-     on their own layers, as the wallpaper and status bar stay in the clip. */
+  /* Let the second surface settle just behind the first, with the harp
+     and navigation kept stationary. */
   .hero-content, .hero-player > .saung-player, main#analyzer > header > :first-child,
   main#analyzer > section.glass, main#analyzer > .space-y-6 {
-    animation: glass-arrive .56s linear backwards;
+    animation: glass-arrive .48s cubic-bezier(.18,.8,.26,1.1) backwards;
+  }
+  .hero-player > .saung-player, main#analyzer > section.glass, main#analyzer > .space-y-6 {
+    animation-delay: .045s;
   }
   @keyframes glass-arrive {
-    0%   { opacity: 0; transform: translateY(min(14vh, 92px)) scale(.91, 1.055); }
-    15%  { opacity: .72; transform: translateY(min(8.7vh, 58px)) scale(.924, 1.048); }
-    32%  { opacity: 1; transform: translateY(min(2.8vh, 19px)) scale(.952, 1.03); }
-    45%  { transform: translateY(0) scale(.973, 1.017); }
-    57%  { transform: translateY(-6px) scale(.99, 1.008); }
-    67%  { transform: translateY(-4.5px) scale(.997, 1.003); }
-    81%  { transform: translateY(-1.2px); }
-    100% { opacity: 1; transform: none; }
+    from { opacity: 0; transform: translateY(12px) scale(.988); }
   }
   .glass-lens { transition: opacity .2s, box-shadow .32s; }
   [data-liquid-nav]:active .glass-lens {
@@ -112,7 +113,14 @@
   }
   [data-optic="control"]:not(:disabled, .grip) {
     transform: var(--push, none);
-    transition: box-shadow .32s, background-color .28s, color .22s;
+    transition: box-shadow .22s, background-color .22s, color .22s;
+  }
+  :where(button, [data-liquid-nav] a, .site-menu-link, .text-action) {
+    position: relative;
+  }
+  :where(button:enabled:not([data-optic], .timeline-point, .screen, [aria-expanded]), .site-menu-link) {
+    transition: scale .36s var(--control-spring), background-color .22s, color .22s;
+    &:active { scale: .964 .935; transition-duration: .09s; }
   }
 }
 
@@ -120,30 +128,131 @@
 @media (prefers-reduced-motion: no-preference) and (prefers-reduced-transparency: no-preference)
     and (prefers-contrast: no-preference) and (forced-colors: none) {
   [data-optic="control"]:not(.saung-expand, .grip)::before,
-  :is(.bar, .site-nav, .saung-player, .results, .members, .team-list, .video-drop, .step)[data-optic]::before {
+  :is([data-optic="bar"], [data-optic="panel"]):not(.workflow-step, .step)::before {
     content: '';
     position: absolute;
     inset: 0;
     border-radius: inherit;
     pointer-events: none;
     opacity: 0;
-    transition: opacity .3s ease-out;
+    transition: opacity .45s;
     z-index: -1;
     background:
       radial-gradient(ellipse 34% 65% at var(--shine-x) calc(var(--shine-y) * .26), #ffffff5c, transparent 82%),
       radial-gradient(ellipse 33% 40% at calc(100% - var(--shine-x)) 104%, #fffcee5c, transparent);
   }
-  :is(.bar, .site-nav, .saung-player, .results, .members, .team-list, .video-drop, .step)[data-optic]::before {
-    background:
-      radial-gradient(ellipse 10rem 5rem at var(--shine-x) var(--shine-y), #ffffff35, transparent),
-      radial-gradient(ellipse 11rem 3rem at calc(100% - var(--shine-x)) 106%, #ffffff40, transparent);
+  :is([data-optic="bar"], [data-optic="panel"]):not(.workflow-step, .step)::before {
+    background: radial-gradient(220px at var(--light-x) var(--light-y), #fff5, transparent);
   }
-  [data-optic][data-lit]::before { opacity: 1; }
-  :is(.step, .saung-player)[data-lit]::before { opacity: .45; }
+  /* Focus the strongest reflection at the edge closest to the pointer.
+     The rest of the rim keeps its fine, nearly transparent finish. */
+  @supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+    :is([data-optic="bar"], [data-optic="panel"])[data-lens]::after {
+      background:
+        radial-gradient(175px at var(--light-x) var(--light-y), #fff, rgb(var(--glass-light) / .64) 43%, transparent),
+        linear-gradient(154deg, #ffffff99, #ffffff15 28%, #4b443708 47%, #ffffff24 80%, #ffffff93);
+      opacity: .52;
+      transition: opacity .45s;
+    }
+    :is([data-optic="bar"], [data-optic="panel"])[data-lens][data-lit]::after { opacity: .94; }
+  }
+  :is([data-optic="bar"], [data-optic="panel"])[data-lit]:not(.workflow-step, .step)::before { opacity: 1; }
+  :is(.partner-info, .saung-player, .screens)[data-optic][data-lit]:not(.step)::before { opacity: .32; }
   [data-optic="control"]:is(:focus-visible,:active)::before { opacity: .7; }
   @media (hover: hover) and (pointer: fine) {
     [data-optic="control"]:hover:not(:disabled)::before { opacity: .85; }
     :is(.primary, .button-primary)[data-optic="control"]:hover:not(:disabled)::before { opacity: .52; }
+  }
+
+}
+
+/* These rings are also usable on browsers without transparency queries. */
+@media (prefers-reduced-motion: no-preference) {
+  .glass-ripple {
+    position: absolute;
+    pointer-events: none;
+    inset: 0;
+    border-radius: inherit;
+    overflow: hidden;
+    z-index: 1;
+  }
+  .glass-ripple::before {
+    content: '';
+    position: absolute;
+    left: var(--drop-x);
+    top: var(--drop-y);
+    width: var(--drop-size);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: radial-gradient(circle closest-side, transparent 38%,
+      rgb(var(--glass-light) / .26) 65%, #ffffff90 75%, transparent 79%,
+      rgb(var(--glass-light) / .26) 91%, #fffb);
+    box-shadow: inset 0 0 8px #fff9, 0 0 8px rgb(var(--glass-light) / .3);
+    animation: glass-ripple .76s cubic-bezier(.19,.74,.26,1) forwards;
+  }
+  @keyframes glass-ripple {
+    from { transform: translate(-50%, -50%) scale(.03); opacity: 1; }
+    to { transform: translate(-50%, -50%) scale(1); opacity: 0; }
+  }
+
+}
+
+@media (prefers-reduced-motion: no-preference) and (prefers-reduced-transparency: no-preference)
+    and (prefers-contrast: no-preference) and (forced-colors: none) {
+  /* A floating film and two rings mark playback without moving the scrubber. */
+  .sound-echo {
+    position: absolute;
+    pointer-events: none;
+    inset: -4%;
+    border-radius: 50%;
+    background:
+      radial-gradient(ellipse 28% 11% at 40% 9%, #fffb, transparent),
+      radial-gradient(ellipse 30% 13% at 63% 87%, #fff8, transparent);
+    box-shadow: inset 0 1px 2px #fff6, inset 0 -1px 3px rgb(var(--glass-light) / .5);
+    transition: translate .58s var(--control-spring);
+  }
+  :is(.listen, .saung-play):hover .sound-echo {
+    translate: calc(var(--shine-x) * .09 - 4.5%) calc(var(--shine-y) * .08 - 3%);
+  }
+  :is(.listen.playing, .saung-play[data-playing]) .sound-echo {
+    border-radius: 53% 47% 46% 54% / 47% 52% 48% 53%;
+    animation: glass-undulate 11s linear infinite;
+  }
+  @keyframes glass-undulate {
+    0% { transform: rotate(0turn); }
+    25% { transform: rotate(.25turn) scale(1.025,.98); }
+    50% { transform: rotate(.5turn) scale(.98,1.02); }
+    75% { transform: rotate(.75turn) scale(1.01,1.025); }
+    100% { transform: rotate(1turn); }
+  }
+  .listen.playing .wave, .saung-play[data-playing] svg,
+  .point button[aria-expanded="true"] svg, .hero-actions .button-primary:hover span {
+    animation: glass-buoy .8s ease-out;
+  }
+  @keyframes glass-buoy {
+    14% { scale: 1.065 .915; }
+    35% { scale: .95 1.075; translate: 0 -3%; }
+    58% { scale: 1.035 .965; }
+    78% { scale: .99 1.015; }
+  }
+  :is(.listen.playing, .saung-play[data-playing]) .sound-echo::before,
+  :is(.listen.playing, .saung-play[data-playing]) .sound-echo::after,
+  .point:has([aria-expanded="true"])::before, .point:has([aria-expanded="true"])::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    inset: 0;
+    border-radius: 50%;
+    border: 1px solid #fffb;
+    box-shadow: inset 0 0 10px rgb(var(--glass-light) / .55), 0 0 8px rgb(var(--glass-light) / .44);
+    opacity: 0;
+    animation: glass-echo .99s ease-out;
+  }
+  :is(.listen.playing, .saung-play[data-playing]) .sound-echo::after,
+  .point:has([aria-expanded="true"])::after { animation-delay: .13s; }
+  @keyframes glass-echo {
+    from { transform: scale(.89); opacity: .96; }
+    to { transform: scale(1.62); opacity: 0; }
   }
 }
 
@@ -189,4 +298,41 @@
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   .glass-lens { background: #fff; border: 2px solid currentColor; box-shadow: none; }
   [data-liquid-nav] a[aria-current] { text-decoration: underline; text-underline-offset: .25em; }
+}
+
+/* The traveling selection is independent of the accordion labels. */
+#workflow [data-reveal]:has(> .workflow-step), #tour .steps {
+  position: relative;
+  isolation: isolate;
+}
+.step-lens {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 1.5rem;
+  background: var(--glass-sheen), #fffaf27d;
+  box-shadow: var(--glass-edge), 0 12px 36px -14px #6f3e133b;
+}
+.steps > .step-lens {
+  background: linear-gradient(140deg, #ffffff10, transparent), #b3fdf71c;
+  box-shadow: inset 0 1px 2px #f1fff836, 0 9px 28px #001a242e;
+}
+/* The old displacement map cannot cover the expanding row. Use an
+   unbounded frost until its size settles, then resume the fitted lens. */
+.step-lens ~ :is(.step, .workflow-step)[data-refraction] {
+  backdrop-filter: blur(9px) saturate(162%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .step-lens ~ .workflow-step [aria-expanded="true"] > svg,
+  .step-lens ~ .step [aria-expanded="true"]::after {
+    animation: saung-selected .42s cubic-bezier(.2, 1.34, .34, 1);
+  }
+  @keyframes saung-selected {
+    from { opacity: .1; scale: .45; }
+  }
+}
+@media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce),
+    (prefers-contrast: more), (forced-colors: active) {
+  .step-lens { visibility: hidden; }
 }

@@ -1,0 +1,139 @@
+.glass-signal {
+  --diameter: 3.5rem;
+  --float-spring: cubic-bezier(.2, 1.34, .34, 1);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: min(100%, 38rem);
+  height: var(--diameter);
+  margin-bottom: 1.25rem;
+  color: var(--brass);
+  pointer-events: none;
+  flex: none;
+}
+.video-drop .glass-signal { --diameter: 4.5rem; margin-bottom: 1.5rem; }
+.signal-strings { position: absolute; width: 100%; height: 150%; opacity: .85; }
+.signal-lens, .signal-rim, .glass-signal::before, .glass-signal::after {
+  position: absolute;
+  width: var(--diameter);
+  aspect-ratio: 1;
+  border-radius: 50%;
+}
+.signal-rim {
+  width: calc(var(--diameter) * 1.13);
+  background: linear-gradient(135deg, #fff9, #ffe9c53b 35%, #b36a293a 60%, #fff8);
+  border: 1px solid #fff9;
+  box-shadow: inset 1px 2px 5px #fff8, inset -1px -2px 4px #f6bb7966, 0 5px 16px #713c182e;
+}
+.signal-lens {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: hsl(var(--primary-foreground));
+  background: var(--brass);
+  box-shadow: 0 7px 14px -6px #63250475, 0 2px 4px #58260118;
+}
+.signal-core {
+  position: absolute;
+  inset: -7%;
+  background:
+    radial-gradient(ellipse 49% 43% at 28% 19%, #ffecd1, #dc9955 35%, transparent 90%),
+    radial-gradient(ellipse 53% 38% at 87% 77%, #ffc48b, #aa572b 34%, transparent 90%),
+    radial-gradient(ellipse 46% 52% at 5% 74%, #ffdc98, #b36933 48%, transparent 89%),
+    conic-gradient(from -25deg, #d89859, #8d5026, #753613, #a35d2c, #d89859);
+}
+.signal-core::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 45% 31% at 80% 38%, #ffd9aaba, transparent),
+              radial-gradient(ellipse 50% 32% at 18% 74%, #ffe6bd88, transparent);
+}
+.signal-film, .signal-lens::before, .signal-lens::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+}
+.signal-lens::before {
+  content: '';
+  z-index: 1;
+  background: radial-gradient(ellipse 18% 7% at 36% 15%, #fffb, transparent),
+              radial-gradient(ellipse 22% 9% at 54% 86%, #fff8, transparent);
+}
+.signal-lens::after {
+  content: '';
+  border-radius: inherit;
+  background: radial-gradient(closest-side, #63280466, transparent 86%);
+  box-shadow: inset 0 1px 4px 1px #fffc, inset 0 -4px 8px #ffe7beaa, inset 4px -2px 12px #61200455;
+}
+.signal-lens > .lucide, .signal-bars {
+  position: relative;
+  z-index: 2;
+  filter: drop-shadow(0 1px 2px #57250575);
+}
+.signal-bars { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; gap: 4%; }
+.signal-bars i { width: 4.5%; border-radius: 1rem; background: currentColor; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .signal-lens, .signal-rim {
+    translate: var(--float-x, 0px) var(--float-y, 0px);
+    transition: translate .58s var(--float-spring);
+  }
+  .signal-rim {
+    border-radius: 53% 47% 46% 54% / 47% 52% 48% 53%;
+    transition-duration: .82s;
+    animation: signal-undulate 11s linear infinite;
+  }
+  .signal-core { animation: signal-drift 8s ease-in-out infinite alternate; }
+  .signal-core::after { animation: signal-swirl 12s linear infinite; }
+  .signal-film { animation: signal-gloss 9s ease-in-out infinite alternate; }
+  .signal-lens::before {
+    transform: translate(calc(var(--light-x, 50%) * .21 - 10.5%), calc(var(--light-y, 50%) * .16 - 8%)) rotate(-24deg);
+    transition: transform .44s ease-out;
+  }
+  .signal-bars i { animation: signal-pulse .8s ease-in-out infinite alternate; }
+  .glass-signal[data-surge]::before, .glass-signal[data-surge]::after {
+    content: '';
+    opacity: 0;
+    border: 1px solid #fff9;
+    box-shadow: inset 0 0 9px #fadcacb0, 0 0 1px 1px #b5763c50, 0 0 14px #e1af7357;
+    animation: signal-surge-echo .99s ease-out;
+  }
+  .glass-signal[data-surge]::after { animation-delay: .13s; }
+  .glass-signal[data-surge] .signal-lens { animation: signal-surge-buoy .8s ease-out; }
+  .glass-signal:not([data-playing]) :is(.signal-core, .signal-film, .signal-rim, .signal-lens, i),
+  .glass-signal:not([data-playing]) .signal-core::after,
+  .glass-signal:not([data-playing])::before, .glass-signal:not([data-playing])::after { animation-play-state: paused; }
+}
+
+@keyframes signal-drift {
+  0% { transform: rotate(-34deg) scale(1.03); }
+  54% { transform: rotate(9deg) scale(1.16) translate(-3%, 4%); }
+  100% { transform: rotate(46deg) scale(1.04); }
+}
+@keyframes signal-swirl { to { transform: rotate(1turn); } }
+@keyframes signal-gloss { from { transform: rotate(-8deg); } to { transform: rotate(14deg); } }
+@keyframes signal-pulse { from { transform: scaleY(.35); } to { transform: scaleY(1.22); } }
+@keyframes signal-undulate {
+  0% { transform: rotate(0turn); }
+  25% { transform: rotate(.25turn) scale(1.025,.98); }
+  50% { transform: rotate(.5turn) scale(.98,1.02); }
+  75% { transform: rotate(.75turn) scale(1.01,1.025); }
+  100% { transform: rotate(1turn); }
+}
+@keyframes signal-surge-echo {
+  from { transform: scale(.89); opacity: .96; }
+  to { transform: scale(1.62); opacity: 0; }
+}
+@keyframes signal-surge-buoy {
+  14% { transform: scale(1.065,.915); }
+  35% { transform: scale(.95,1.075) translateY(-3%); }
+  58% { transform: scale(1.035,.965); }
+  78% { transform: scale(.99,1.015); }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .signal-film, .signal-strings, .signal-core, .signal-rim,
+  .signal-lens::before, .signal-lens::after, .glass-signal::before, .glass-signal::after { display: none; }
+  .signal-lens { color: hsl(var(--primary-foreground)); background: hsl(var(--primary)); box-shadow: none; }
+}

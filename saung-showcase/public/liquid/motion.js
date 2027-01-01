@@ -59,10 +59,14 @@
     const lens = rail.querySelector('.glass-lens');
     const links = Array.from(rail.querySelectorAll('a'));
     const header = rail.closest('.site-nav');
-    const centre = spring(0, 20, 10), trail = spring(0, 16, 9);
+    const centre = spring(0, 14, 10), trail = spring(0, 11, 9);
     const width = spring(100, 19, 11), lift = spring(0, 22, 16);
     let hovered, focused, drag, suppressClick, shown = false;
     let boxes;
+    // Capstone's horizontal selection stretches around its moving centre.
+    // Retarget from the current shape when crossing several links quickly.
+    const beats = [[.30, 1.35, .89], [.66, .95, 1.04], [.86, 1.025, .97], [1, 1, 1]];
+    let pulse, xScale = 1, yScale = 1;
     function render(dt) {
       if (!rail.isConnected) return false;
       // A drag follows the finger directly. During a change of section the
@@ -71,17 +75,27 @@
       else centre.step(dt);
       trail.step(dt); width.step(dt); lift.step(dt);
       const velocity = Math.tanh(centre.velocity / 1650);
+      if (pulse) {
+        pulse.time = reduced.matches ? 1 : Math.min(1, pulse.time + dt / .54);
+        const index = beats.findIndex(([time]) => pulse.time <= time);
+        const [start, x0, y0] = beats[index - 1] || pulse.from;
+        const [end, x1, y1] = beats[index];
+        const mix = .5 - .5 * Math.cos(Math.PI * (pulse.time - start) / (end - start));
+        xScale = x0 + (x1 - x0) * mix;
+        yScale = y0 + (y1 - y0) * mix;
+        if (pulse.time === 1) pulse = null;
+      }
       // The two rims retain different amounts of momentum. Keep the leading
       // edge under the finger while the slower one stretches and recoils.
       const tail = Math.tanh((centre.value - trail.value) / width.value);
       const stretch = Math.abs(tail);
-      const length = width.value * (1 + .33 * stretch + .05 * lift.value);
+      const length = width.value * (xScale + .33 * stretch * lift.value + .05 * lift.value);
       const x = centre.value - length / 2 - .13 * tail * width.value;
       lens.style.transform = 'translate3d(' + x + 'px,0,0) scale(' + length / 100 + ',' +
-        (1 - stretch * .075 + lift.value * .085) + ')';
+        (yScale - stretch * lift.value * .075 + lift.value * .085) + ')';
       lens.style.setProperty('--shine-x', (46 + velocity * 21 + tail * 12) + '%');
-      bend(lens, 1 + .18 * lift.value - .38 * stretch);
-      return centre.moving || trail.moving || width.moving || lift.moving;
+      bend(lens, 1 + .18 * lift.value - .38 * stretch - .6 * (xScale - 1));
+      return pulse || centre.moving || trail.moving || width.moving || lift.moving;
     }
     function track(snap = false) {
       if (!boxes) return;
@@ -90,12 +104,19 @@
       const active = Boolean(target && boxes.get(target)?.width && lens.offsetWidth);
       lens.style.opacity = active ? '1' : '0';
       if (!active) { shown = false; moving.delete(render); return; }
+      const destination = drag?.x ?? boxes.get(target).centre;
+      const crossing = !drag?.moved && Math.abs(destination - centre.target) > 4;
       width.target = boxes.get(target).width;
-      centre.target = trail.target = drag?.x ?? boxes.get(target).centre;
+      centre.target = trail.target = destination;
       lift.target = drag && !reduced.matches ? 1 : 0;
       if (snap || !shown || reduced.matches) {
+        pulse = null;
+        xScale = yScale = 1;
         centre.snap(); trail.snap(); width.snap(); lift.snap(); render(0);
-      } else wake(render);
+      } else {
+        if (crossing) pulse = { time: 0, from: [0, xScale, yScale] };
+        wake(render);
+      }
       shown = true;
     }
     function measure() {
@@ -186,15 +207,15 @@
   function control(el) {
     if (controls.has(el)) return controls.get(el);
     const x = spring(0, 21, 11), y = spring(0, 21, 11);
-    const press = spring(0, 25, 19), lift = spring(0, 20, 11);
+    const press = spring(0, 28, 24), lift = spring(0, 20, 11);
     function render(dt) {
       if (!el.isConnected) return false;
       x.step(dt); y.step(dt); lift.step(dt); press.step(dt);
       const contact = press.value;
       bend(el, 1 + .13 * lift.value - .53 * contact);
-      const depth = 1.65 * contact - lift.value;
+      const depth = contact - lift.value;
       el.style.setProperty('--push', 'translateY(' + depth + 'px) scale(' +
-        (1 - .026 * contact) + ',' + (1 - .041 * contact) + ')');
+        (1 - .036 * contact) + ',' + (1 - .065 * contact) + ')');
       el.style.setProperty('--shine-x', (50 + 42 * x.value) + '%');
       el.style.setProperty('--shine-y', (35 + 36 * y.value) + '%');
       const busy = x.moving || y.moving || press.moving || lift.moving;
@@ -211,40 +232,88 @@
         y.target = clamp((event.clientY - r.top) / r.height * 2 - 1, -1, 1);
       } else x.target = y.target = 0;
       lift.target = active ? 1 : 0;
-      if (pressed && !press.target) press.velocity = 5;
+      if (pressed && !press.target) press.velocity = 10;
       press.target = active && pressed ? 1 : 0;
       wake(render);
     };
     controls.set(el, update);
     return update;
   }
-  // The light source drifts behind the contact point and fades on departure.
-  // Only update the nearest surfaces, even when the page has many panels.
+  // The reflection crosses the surface faster than the floating glass detail.
+  // Keep the card, typography and hit targets fixed.
   const reflections = new WeakMap();
   function reflect(el, event) {
     if (!reflections.has(el)) {
-      const x = spring(50, 18, 11), y = spring(0, 18, 11);
+      const floating = el.querySelector(':scope > .glass-signal');
+      const x = spring(50, 32, 12), y = spring(50, 32, 12);
       const render = dt => {
         if (!el.isConnected) return false;
         x.step(dt); y.step(dt);
-        el.style.setProperty('--shine-x', x.value + '%');
-        el.style.setProperty('--shine-y', y.value + '%');
+        el.style.setProperty('--light-x', x.value.toFixed(2) + '%');
+        el.style.setProperty('--light-y', y.value.toFixed(2) + '%');
+        if (floating) {
+          el.style.setProperty('--float-x', ((x.value - 50) * .15).toFixed(2) + 'px');
+          el.style.setProperty('--float-y', ((y.value - 50) * .11).toFixed(2) + 'px');
+        }
         return x.moving || y.moving;
       };
       reflections.set(el, e => {
+        if (!e) {
+          el.removeAttribute('data-lit');
+          moving.delete(render);
+          if (floating) {
+            for (const prop of ['--float-x', '--float-y', '--light-x', '--light-y']) el.style.removeProperty(prop);
+          }
+          return;
+        }
         const r = el.getBoundingClientRect();
+        if (!r.width || !r.height) return;
         x.target = clamp(100 * (e.clientX - r.left) / r.width, 0, 100);
         y.target = clamp(100 * (e.clientY - r.top) / r.height, 0, 100);
-        if (!el.hasAttribute('data-lit')) el.setAttribute('data-lit', '');
+        if (!el.hasAttribute('data-lit')) {
+          x.snap(); y.snap();
+          el.setAttribute('data-lit', '');
+        }
         wake(render);
       });
     }
     reflections.get(el)(event);
   }
+  // Clip the expanding ring inside the control, without clipping its focus
+  // indicator or changing how native buttons, links and file pickers behave.
+  const rippleTargets = 'button:enabled, [data-optic="control"]:not(.grip, :disabled), [data-liquid-nav] a, .site-menu-link, .text-action';
+  function ripple(event) {
+    if (reduced.matches || simple.matches || !(event.target instanceof Element)) return;
+    const button = event.target.closest(rippleTargets);
+    if (!button || button.matches('[aria-disabled="true"], .timeline-point, .screen')) return;
+    const surface = button.closest('.step, .workflow-step') || button;
+    const box = surface.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const w = surface.clientWidth, h = surface.clientHeight;
+    const x = event.type === 'click' ? w / 2 : (event.clientX - box.left) * w / box.width;
+    const y = event.type === 'click' ? h / 2 : (event.clientY - box.top) * h / box.height;
+    const size = 2 * Math.hypot(Math.max(x, w - x), Math.max(y, h - y));
+    const drop = document.createElement('i');
+    drop.className = 'glass-ripple';
+    drop.setAttribute('aria-hidden', 'true');
+    drop.style.setProperty('--drop-x', x + 'px');
+    drop.style.setProperty('--drop-y', y + 'px');
+    drop.style.setProperty('--drop-size', size + 'px');
+    const remove = () => drop.remove();
+    drop.addEventListener('animationend', remove, { once: true });
+    drop.addEventListener('animationcancel', remove, { once: true });
+    surface.append(drop);
+  }
+  document.addEventListener('pointerdown', event => {
+    if (event.button === 0 && event.isPrimary) ripple(event);
+  }, { passive: true });
+  document.addEventListener('click', event => {
+    if (event.detail === 0) ripple(event);
+  });
   let current, lit;
   function reset() {
     if (current) control(current)(null, false);
-    lit?.removeAttribute('data-lit');
+    if (lit) reflect(lit, null);
     lit = null;
     current = null;
   }
@@ -254,8 +323,9 @@
     if (current && current !== next) control(current)(null, false);
     current = next;
     if (current) control(current)(event, event.buttons === 1);
-    const surface = simple.matches ? null : event.target.closest('[data-optic="bar"], .results, .members, .team-list, .video-drop, .step');
-    if (surface !== lit) lit?.removeAttribute('data-lit');
+    const surface = simple.matches ? null :
+      event.target.closest('[data-optic="bar"], [data-optic="panel"]:not(.analyzer-icon)');
+    if (lit && surface !== lit) reflect(lit, null);
     lit = surface;
     if (lit) reflect(lit, event);
   }
@@ -270,13 +340,17 @@
       current = null;
     }
     if (lit && !lit.contains(e.relatedTarget)) {
-      lit.removeAttribute('data-lit');
+      reflect(lit, null);
       lit = null;
     }
   });
   window.addEventListener('blur', reset);
-  reduced.addEventListener('change', reset);
-  simple.addEventListener('change', reset);
+  function resetEffects() {
+    reset();
+    document.querySelectorAll('.glass-ripple').forEach(drop => drop.remove());
+  }
+  reduced.addEventListener('change', resetEffects);
+  simple.addEventListener('change', resetEffects);
 
   // A second view of the same photograph and string paths sits inside the
   // lens. Only the crop moves. The source image and its anchors never shift.
